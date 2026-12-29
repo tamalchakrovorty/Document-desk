@@ -6,10 +6,10 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, UploadFile, HTTPException, Depends, Header, Body
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from . import core
+from . import core, doctypes
 
 DATA = os.getenv("DATA_DIR","data"); os.makedirs(DATA, exist_ok=True)
-ALLOWED = {"pdf","jpg","jpeg","png","tif","tiff","xlsx","xls","csv"}
+ALLOWED = set(doctypes.ALL_EXTENSIONS) | {"pdf","jpg","jpeg","png","tif","tiff","xlsx","xls","csv"}
 pool = ThreadPoolExecutor(1)  # one worker keeps duplicate checks consistent
 
 def q(sql, *args):
@@ -66,7 +66,12 @@ def process(i):
         d = q("SELECT * FROM docs WHERE id=?", i)[0]
         text = d["text"]
         if not text:
-            text, *rest = core.split_invoices(core.extract_text(d["path"]))
+            raw = core.extract_text(d["path"])
+            kind = core.detect_type(raw, d["name"])
+            if kind in ("invoice", "receipt"):
+                text, *rest = core.split_invoices(raw)
+            else:
+                text, rest = raw, []
             q("UPDATE docs SET text=? WHERE id=?", text, i)
             for n, part in enumerate(rest, 2):
                 child = uuid.uuid4().hex
@@ -77,10 +82,12 @@ def process(i):
         scan = d["path"].rsplit(".",1)[-1] in ("pdf","jpg","jpeg","png","tif","tiff")
         # poor OCR (including most handwriting): let a vision model read the pages
         if core.LOW in text and scan and single and os.getenv("LLM_BASE_URL") and os.getenv("LLM_VISION") == "on":
-            result = core.merge([core.ask_llm("", core.page_images(d["path"]))])
+            imgs = core.page_images(d["path"])
+            tid = core.classify("", imgs) or core.detect_type(text, d["name"])
+            result = core.merge([core.ask_llm("", imgs, type_id=tid)], tid)
             check(i, result, None, ["Read from the image by AI, verify against the original"])
         else:
-            check(i, core.extract(text), text)
+            check(i, core.extract(text, d["name"]), text)
         try:
             vecs = core.embed(text)
             q("DELETE FROM vectors WHERE doc_id=?", i)
@@ -124,12 +131,16 @@ def get(i):
     d["result"] = json.loads(d["result"] or "null"); d["errors"] = json.loads(d["errors"] or "[]")
     d["history"] = q("SELECT event,at FROM history WHERE doc_id=?", i)
     d["cross_checks"] = []
-    inv = str((d["result"] or {}).get("invoice_number") or "").lower()
+    res = d["result"] or {}
+    tid = res.get("document_type") if res.get("document_type") in doctypes.TYPES else "invoice"
+    sch = core.schema(tid)
+    ident_key = sch.get("identifier") or "invoice_number"
+    inv = str(res.get(ident_key) or res.get("invoice_number") or res.get("reference_number") or "").lower()
     if inv:  # computed on read, so upload order does not matter
-        for o in q("SELECT id,name,text,result FROM docs WHERE id!=? AND lower(text) LIKE ?", i, f"%{inv}%"):
+        for o in q("SELECT id,name,text,result FROM docs WHERE id!=? AND (lower(text) LIKE ? OR lower(coalesce(result,'')) LIKE ?)", i, f"%{inv}%", f"%{inv}%"):
             other = json.loads(o["result"] or "null")
-            sheet = o["name"].lower().endswith(("csv","xlsx","xls"))
-            if sheet or core.norm("invoice_number",(other or {}).get("invoice_number")) == inv:
+            sheet = o["name"].lower().endswith(("csv","xlsx","xls","ods"))
+            if sheet or core.norm(ident_key, (other or {}).get(ident_key)) == inv:
                 out = core.compare(d["result"], other, o["text"], o["name"])
                 if out["status"] != "not_found": d["cross_checks"].append({"name":o["name"],**out})
     return d
@@ -348,6 +359,10 @@ def list_models(body: dict = Body(None)):
         fail({"message":"This provider returned no models","instruction":"Check the API key and provider account, then reload models.","action_label":"","action_url":""})
     return {"models":models}
 
+@app.get("/doctypes", dependencies=api)
+def doctype_schema():
+    return doctypes.public_schema()
+
 @app.get("/documents", dependencies=api)
 def search(search: str = ""):
     like = f"%{search}%"
@@ -391,4 +406,11 @@ def correct(i: str, result: dict = Body(...)):
 def retry(i: str):
     if get(i)["status"] != "failed": raise HTTPException(409, "Only failed jobs can be retried")
     q("UPDATE docs SET status='queued' WHERE id=?", i); enqueue(i); return {"ok":True}
+
+@app.post("/documents/{i}/reprocess", dependencies=api)
+def reprocess(i: str):
+    get(i)
+    q("UPDATE docs SET status='queued', text=NULL, result=NULL, errors=NULL WHERE id=?", i)
+    log(i, "reprocess requested"); enqueue(i)
+    return {"ok":True}
 

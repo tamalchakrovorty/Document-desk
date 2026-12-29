@@ -1,5 +1,11 @@
 # Document Intelligence (MVP)
 
+Supported document categories (from the business-document taxonomy): Financial & Accounting,
+Legal & Compliance, Sales & Marketing, Operations & SOPs, HR & Internal Governance, and
+Project & Data Records — see `app/doctypes.py` for all types and their fields.
+Accepted files: PDF, images (JPG/PNG/TIFF), spreadsheets (XLSX/XLS/CSV/ODS), Word (DOCX/DOC/ODT/RTF),
+PowerPoint (PPTX/PPT), data (JSON/XML), archives (ZIP), Draw.io/VSDX and AI files.
+
 AI provider can also be set in the app (gear icon). That key is stored unencrypted in the database, so restrict database access.
 
 UI source: frontend/ (React and Tailwind). Rebuild with `cd frontend && npm install && npm run build`.

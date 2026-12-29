@@ -127,3 +127,68 @@ def test_cross_check_columns_and_auto():
     a = run("z9.csv", b"Invoice No,Z9\nTotal,200")
     run("reg.csv", sheet.encode())
     assert c.get(f"/documents/{a['id']}").json()["cross_checks"][0]["status"] == "mismatch"
+
+def test_taxonomy_and_formats(tmp_path):
+    import zipfile, json as _json
+    from app import doctypes
+    assert len(doctypes.CATEGORIES) == 6
+    assert {"invoice","contract","sop","offer_letter","dataset","bank_statement"} <= set(doctypes.TYPES)
+    r = core.regex_extract("CONTRACT AGREEMENT\nContract No: C-9\nDate: 2026-01-02\nParty A: A Ltd\nParty B: B Ltd")
+    assert r["document_type"] == "contract" and r["contract_number"] == "C-9"
+    # DOCX
+    dp = tmp_path/"c.docx"
+    with zipfile.ZipFile(dp, "w") as z:
+        z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>SOP Procedure</w:t></w:r></w:p><w:p><w:r><w:t>SOP No: SOP-3</w:t></w:r></w:p></w:body></w:document>')
+    assert "SOP No: SOP-3" in core.extract_text(str(dp))
+    assert core.extract(core.extract_text(str(dp)))["document_type"] == "sop"
+    # JSON
+    jp = tmp_path/"d.json"; jp.write_text(_json.dumps({"title": "Sales Dataset"}))
+    assert "Sales Dataset" in core.extract_text(str(jp))
+    # PPTX
+    pp = tmp_path/"deck.pptx"
+    with zipfile.ZipFile(pp, "w") as z:
+        z.writestr("ppt/slides/slide1.xml", '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:t>Pitch Deck</a:t></a:p></p:sld>')
+    assert "Pitch Deck" in core.extract_text(str(pp))
+    # uploaded new format accepted
+    d = run("notes.docx", dp.read_bytes())
+    assert d["status"] != "failed" and d["result"]["document_type"] == "sop"
+
+def test_ai_classifies_type_before_extraction(monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL","http://x"); monkeypatch.setenv("LLM_MODEL","m")
+    monkeypatch.setattr(core, "classify", lambda text, images=(): "sop")
+    monkeypatch.setattr(core, "ask_llm", lambda t: {"sop_number": "SOP-7", "title": "Safety"})
+    d = core.extract("SOP No: SOP-7")
+    assert d["document_type"] == "sop" and d["category"] == "operations"
+    assert d["sop_number"] == "SOP-7"
+
+def test_classify_unknown_falls_back(monkeypatch):
+    monkeypatch.setattr(core, "classify", lambda text, images=(): None)
+    monkeypatch.setenv("LLM_BASE_URL","http://x")
+    monkeypatch.setattr(core, "ask_llm", lambda t: {"total": 2})
+    d = core.extract("Total 2")
+    assert d["document_type"] == "invoice"
+
+def test_bank_statement_detection_and_fields():
+    txt = ("BRAC Bank Limited\nAccount No : 1601202480167001\n"
+           "STATEMENT OF ACCOUNT FOR THE PERIOD 11-Nov-2022 TO 10-May-2023\n"
+           "DATE PARTICULARS BALANCE\n"
+           "15-Nov-2022 EFT/IC/BANK ASIA 42.32 42.32\n"
+           "21-Nov-2022 IB/FTR/AKASH 10,000.00 10,042.40\n")
+    r = core.regex_extract(txt, "bank_State.jpeg")
+    assert r["document_type"] == "bank_statement" and r["category"] == "financial"
+    assert r["bank_name"] == "BRAC Bank Limited"
+    assert r["statement_period"] == "11-Nov-2022 to 10-May-2023"
+    assert r["closing_balance"] == 10042.40
+    assert len(r["transactions"]) == 2
+    assert core.validate(r) == []
+
+def test_reprocess_existing_document():
+    d = run("old.csv", b"Invoice No,OLD-1\nTotal,5")
+    assert d["status"] == "needs_review"
+    r = c.post(f"/documents/{d['id']}/reprocess")
+    assert r.status_code == 200
+    for _ in range(100):
+        out = c.get(f"/documents/{d['id']}").json()
+        if out["status"] not in ("queued","processing"): break
+        time.sleep(.1)
+    assert out["result"]["invoice_number"] == "OLD-1"

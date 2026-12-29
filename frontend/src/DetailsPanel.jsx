@@ -5,24 +5,24 @@ import {
 } from "lucide-react";
 import { Button, Input, Select, StatusBadge, Card, Skeleton, cn } from "./ui";
 
-const FIELD_KEYS = ["document_type", "invoice_number", "invoice_date", "supplier_name", "customer_name", "currency", "subtotal", "tax", "discount", "shipping", "total", "line_items"];
-
 const pretty = (s) => {
   const str = String(s ?? "");
   return str.charAt(0).toUpperCase() + str.slice(1).replaceAll("_", " ");
 };
 
-function computeHighlights(doc) {
+function computeHighlights(doc, typeSchema) {
   const fields = new Set();
   const lines = new Set();
+  const keys = typeSchema ? Object.keys(typeSchema.fields || {}) : [];
+  const tableKeys = (typeSchema?.tables || []).map((t) => t.key);
   const addFromText = (text) => {
     const low = String(text).toLowerCase();
-    for (const k of FIELD_KEYS) {
-      if (k === "line_items") {
-        if (low.includes("line item") || low.includes("line_items")) fields.add(k);
-        continue;
-      }
-      if (low.includes(k.replaceAll("_", " ")) || low.includes(k)) fields.add(k);
+    for (const k of keys) {
+      const label = (typeSchema?.fields?.[k]?.label || "").toLowerCase();
+      if (low.includes(k.replaceAll("_", " ")) || low.includes(k) || (label && low.includes(label))) fields.add(k);
+    }
+    for (const tk of tableKeys) {
+      if (low.includes(tk) || low.includes(tk.replaceAll("_", " "))) fields.add(tk);
     }
   };
   for (const e of doc?.errors || []) {
@@ -78,20 +78,138 @@ function NumField({ label, k, form, setForm, highlights, strong }) {
   );
 }
 
-export default function DetailsPanel({ doc, form, setForm, dirty, saving, loadingDoc, docs, onSave, onExport, onCompare, onRetry }) {
+function SchemaField({ fieldKey, field, form, setForm, highlights }) {
+  if (fieldKey === "document_type") return null;
+  const invalid = highlights.fields.has(fieldKey);
+  if (field.type === "number") {
+    return (
+      <label className="block min-w-0">
+        <span className="mb-1 block text-[13px] font-medium text-slate-600">{field.label}</span>
+        <Input
+          inputMode="decimal"
+          value={form[fieldKey] ?? ""}
+          invalid={invalid}
+          placeholder="—"
+          onChange={(e) => setForm({ ...form, [fieldKey]: e.target.value || null })}
+          className="text-right tabular-nums"
+        />
+      </label>
+    );
+  }
+  if (field.type === "textarea") {
+    return (
+      <label className="col-span-2 block min-w-0">
+        <span className="mb-1 block text-[13px] font-medium text-slate-600">{field.label}</span>
+        <textarea
+          rows={3}
+          value={form[fieldKey] ?? ""}
+          placeholder="Not found"
+          onChange={(e) => setForm({ ...form, [fieldKey]: e.target.value || null })}
+          className={cn(
+            "w-full rounded-[9px] border bg-white px-3 py-2 text-sm text-ink placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20",
+            invalid ? "border-amber-300 bg-amber-50/70" : "border-line"
+          )}
+        />
+      </label>
+    );
+  }
+  if (field.type === "select") {
+    return (
+      <label className="block min-w-0">
+        <span className="mb-1 block text-[13px] font-medium text-slate-600">{field.label}</span>
+        <Input value={form[fieldKey] ?? ""} invalid={invalid} onChange={(e) => setForm({ ...form, [fieldKey]: e.target.value || null })} />
+      </label>
+    );
+  }
+  return (
+    <Field
+      label={field.label}
+      k={fieldKey}
+      form={form}
+      setForm={setForm}
+      highlights={highlights}
+      icon={field.type === "date" ? CalendarDays : undefined}
+      placeholder={field.placeholder || (field.type === "date" ? "YYYY-MM-DD" : "Not found")}
+    />
+  );
+}
+
+function DataTable({ table, form, setForm, highlights }) {
+  const rows = form[table.key] || [];
+  const setRows = (next) => setForm({ ...form, [table.key]: next });
+  const item = (n, col, v) => setRows(rows.map((r, i) => (i === n ? { ...r, [col]: v } : r)));
+  const addItem = () => setRows([...rows, {}]);
+  const removeItem = (n) => setRows(rows.filter((_, i) => i !== n));
+  const cols = table.columns || [];
+  const invalid = highlights.fields.has(table.key);
+  return (
+    <div>
+      <div className={cn("scroll-thin relative overflow-x-auto rounded-xl border", invalid ? "border-amber-200" : "border-line")}>
+        <table className="w-full min-w-[340px] border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-line bg-slate-50/80 text-left text-xs font-medium text-muted">
+              {cols.map((c) => (
+                <th key={c.key} className={cn("px-2 py-2 font-medium", c.type === "number" ? "text-right" : "text-left")}>{c.label}</th>
+              ))}
+              <th className="w-[30px] px-1 py-2"><span className="sr-only">Remove</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && (
+              <tr><td colSpan={cols.length + 1} className="px-3 py-4 text-center text-xs text-muted">No rows extracted.</td></tr>
+            )}
+            {rows.map((r, n) => {
+              const rowInvalid = highlights.lines.has(n);
+              return (
+                <tr key={n} className={cn("border-b border-slate-100 last:border-0 transition-colors", rowInvalid ? "bg-amber-50/70" : "hover:bg-slate-50/60")}>
+                  {cols.map((c) => (
+                    <td key={c.key} className="px-1.5 py-1">
+                      <Input
+                        aria-label={`${c.label} row ${n + 1}`}
+                        inputMode={c.type === "number" ? "decimal" : undefined}
+                        value={r?.[c.key] ?? ""}
+                        invalid={rowInvalid}
+                        placeholder={c.label}
+                        onChange={(e) => item(n, c.key, e.target.value)}
+                        className={cn(
+                          "h-8 border-transparent bg-transparent px-1.5 shadow-none focus:border-brand focus:bg-white",
+                          c.type === "number" && "text-right tabular-nums"
+                        )}
+                      />
+                    </td>
+                  ))}
+                  <td className="px-1 py-1">
+                    <button type="button" aria-label={`Remove row ${n + 1}`} title="Remove row" onClick={() => removeItem(n)}
+                      className="grid h-7 w-7 place-items-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-danger">
+                      <Trash2 size={14} />
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <Button variant="outline" size="sm" className="mt-2" onClick={addItem}>
+        <Plus size={14} /> Add row
+      </Button>
+    </div>
+  );
+}
+
+export default function DetailsPanel({ doc, form, setForm, dirty, saving, loadingDoc, docs, schema, onSave, onExport, onCompare, onRetry, onReprocess }) {
   const [showCompare, setShowCompare] = useState(false);
   const compareRef = useRef(null);
-  const highlights = useMemo(() => computeHighlights(doc), [doc]);
+
+  const typeId = form?.document_type && schema?.types?.[form.document_type] ? form.document_type : "invoice";
+  const typeSchema = schema?.types?.[typeId];
+  const highlights = useMemo(() => computeHighlights(doc, typeSchema), [doc, typeSchema]);
   const errors = doc?.errors || [];
 
   const focusCompare = () => {
     setShowCompare(true);
     setTimeout(() => { compareRef.current?.focus(); compareRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, 30);
   };
-
-  const item = (n, c, v) => setForm({ ...form, line_items: form.line_items.map((r, i) => (i === n ? { ...r, [c]: v } : r)) });
-  const addItem = () => setForm({ ...form, line_items: [...form.line_items, {}] });
-  const removeItem = (n) => setForm({ ...form, line_items: form.line_items.filter((_, i) => i !== n) });
 
   const header = (
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-3">
@@ -157,6 +275,12 @@ export default function DetailsPanel({ doc, form, setForm, dirty, saving, loadin
             <Skeleton className="h-28 w-full rounded-xl" />
           </div>
         </div>
+      ) : !typeSchema ? (
+        <div className="min-h-0 flex-1 space-y-4 p-4">
+          <Skeleton className="h-16 w-full rounded-xl" />
+          <div className="grid grid-cols-2 gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 w-full" />)}</div>
+          <Skeleton className="h-32 w-full rounded-xl" />
+        </div>
       ) : (
         <>
           <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
@@ -172,11 +296,18 @@ export default function DetailsPanel({ doc, form, setForm, dirty, saving, loadin
                       </ul>
                     </div>
                   </div>
-                  {docs.length > 1 && (
-                    <button type="button" onClick={focusCompare} className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand hover:underline">
-                      Compare <ArrowRight size={13} />
-                    </button>
-                  )}
+                  <div className="flex shrink-0 items-center gap-3">
+                    {onReprocess && (
+                      <button type="button" onClick={onReprocess} className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand hover:underline">
+                        <RefreshCw size={12} /> Reprocess
+                      </button>
+                    )}
+                    {docs.length > 1 && (
+                      <button type="button" onClick={focusCompare} className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand hover:underline">
+                        Compare <ArrowRight size={13} />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -195,97 +326,80 @@ export default function DetailsPanel({ doc, form, setForm, dirty, saving, loadin
             })}
 
             <section>
-              <h3 className="mb-2 text-sm font-semibold text-ink">Document information</h3>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block min-w-0">
-                  <span className="mb-1 block text-[13px] font-medium text-slate-600">Document type</span>
-                  <Select value={form.document_type || "invoice"} invalid={highlights.fields.has("document_type")} onChange={(e) => setForm({ ...form, document_type: e.target.value })}>
-                    <option value="invoice">Invoice</option>
-                    <option value="receipt">Receipt</option>
-                  </Select>
-                </label>
-                <Field label={form.document_type === "receipt" ? "Receipt number" : "Invoice number"} k="invoice_number" form={form} setForm={setForm} highlights={highlights} />
-                <Field label="Invoice date" k="invoice_date" form={form} setForm={setForm} highlights={highlights} icon={CalendarDays} />
-                <Field label="Currency" k="currency" form={form} setForm={setForm} highlights={highlights} placeholder="e.g. USD" />
-              </div>
+              <h3 className="mb-2 text-sm font-semibold text-ink">Document type</h3>
+              <Select
+                aria-label="Document type"
+                value={typeId}
+                invalid={highlights.fields.has("document_type")}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setForm({ ...form, document_type: id, category: schema.types[id]?.category });
+                }}
+              >
+                {(schema?.categories || []).map((cat) => (
+                  <optgroup key={cat.id} label={cat.label}>
+                    {cat.types.map((tid) => <option key={tid} value={tid}>{schema.types[tid].label}</option>)}
+                  </optgroup>
+                ))}
+              </Select>
+              <p className="mt-1 text-xs text-muted">
+                {(schema.categories || []).find((c) => c.id === typeSchema.category)?.label || pretty(typeSchema.category)}
+              </p>
             </section>
 
-            <section>
-              <h3 className="mb-2 text-sm font-semibold text-ink">Supplier & customer</h3>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Supplier name" k="supplier_name" form={form} setForm={setForm} highlights={highlights} />
-                <Field label="Customer name" k="customer_name" form={form} setForm={setForm} highlights={highlights} />
-              </div>
-            </section>
+            {typeSchema.sections.map((section, si) => {
+              const fieldKeys = (section.fields || []).filter((k) => k !== "document_type" && typeSchema.fields?.[k]);
+              const isTableSlot = fieldKeys.length === 0;
+              if (isTableSlot) {
+                const table = typeSchema.tables[typeSchema.sections.slice(0, si).filter((s) => !s.fields?.length).length];
+                if (!table) return null;
+                return (
+                  <section key={si}>
+                    <h3 className="mb-2 text-sm font-semibold text-ink">{table.title}</h3>
+                    <DataTable table={table} form={form} setForm={setForm} highlights={highlights} />
+                  </section>
+                );
+              }
+              return (
+                <section key={si}>
+                  <h3 className="mb-2 text-sm font-semibold text-ink">{section.title}</h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    {fieldKeys.map((k) => (
+                      <SchemaField key={k} fieldKey={k} field={typeSchema.fields[k]} form={form} setForm={setForm} highlights={highlights} />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
 
-            <section>
-              <h3 className="mb-2 text-sm font-semibold text-ink">Line items</h3>
-              <div className={cn("scroll-thin relative overflow-x-auto rounded-xl border", highlights.fields.has("line_items") ? "border-amber-200" : "border-line")}>
-                <table className="w-full min-w-[320px] table-fixed border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-line bg-slate-50/80 text-left text-xs font-medium text-muted">
-                      <th className="w-auto px-2 py-2 font-medium">Description</th>
-                      <th className="w-[52px] px-1.5 py-2 text-right font-medium">Qty</th>
-                      <th className="w-[80px] px-1.5 py-2 text-right font-medium">Unit price</th>
-                      <th className="w-[78px] px-1.5 py-2 text-right font-medium">Amount</th>
-                      <th className="w-[30px] px-1 py-2"><span className="sr-only">Remove</span></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {form.line_items.length === 0 && (
-                      <tr><td colSpan={5} className="px-3 py-4 text-center text-xs text-muted">No line items extracted.</td></tr>
-                    )}
-                    {form.line_items.map((r, n) => {
-                      const rowInvalid = highlights.lines.has(n);
-                      return (
-                        <tr key={n} className={cn("border-b border-slate-100 last:border-0 transition-colors", rowInvalid ? "bg-amber-50/70" : "hover:bg-slate-50/60")}>
-                          <td className="px-1.5 py-1">
-                            <Input aria-label={`Description row ${n + 1}`} value={r.description ?? ""} invalid={rowInvalid} placeholder="Description"
-                              onChange={(e) => item(n, "description", e.target.value)}
-                              className="h-8 border-transparent bg-transparent px-1.5 shadow-none focus:border-brand focus:bg-white" />
-                          </td>
-                          <td className="px-1.5 py-1">
-                            <Input aria-label={`Quantity row ${n + 1}`} inputMode="decimal" value={r.quantity ?? ""} invalid={rowInvalid} placeholder="0"
-                              onChange={(e) => item(n, "quantity", e.target.value)}
-                              className="h-8 border-transparent bg-transparent px-1.5 text-right tabular-nums shadow-none focus:border-brand focus:bg-white" />
-                          </td>
-                          <td className="px-1.5 py-1">
-                            <Input aria-label={`Unit price row ${n + 1}`} inputMode="decimal" value={r.unit_price ?? ""} invalid={rowInvalid} placeholder="0"
-                              onChange={(e) => item(n, "unit_price", e.target.value)}
-                              className="h-8 border-transparent bg-transparent px-1.5 text-right tabular-nums shadow-none focus:border-brand focus:bg-white" />
-                          </td>
-                          <td className="px-1.5 py-1">
-                            <Input aria-label={`Amount row ${n + 1}`} inputMode="decimal" value={r.amount ?? ""} invalid={rowInvalid} placeholder="0"
-                              onChange={(e) => item(n, "amount", e.target.value)}
-                              className="h-8 border-transparent bg-transparent px-1.5 text-right font-medium tabular-nums shadow-none focus:border-brand focus:bg-white" />
-                          </td>
-                          <td className="px-1 py-1">
-                            <button type="button" aria-label={`Remove line item ${n + 1}`} title="Remove line item" onClick={() => removeItem(n)}
-                              className="grid h-7 w-7 place-items-center rounded-md text-slate-400 transition-colors hover:bg-red-50 hover:text-danger">
-                              <Trash2 size={14} />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <Button variant="outline" size="sm" className="mt-2" onClick={addItem}>
-                <Plus size={14} /> Add line item
-              </Button>
-            </section>
+            {/* tables for schemas whose sections did not include an empty placeholder */}
+            {[...typeSchema.tables]
+              .filter((t) => !typeSchema.sections.some((s) => (!s.fields || s.fields.length === 0)))
+              .map((t) => (
+                <section key={t.key}>
+                  <h3 className="mb-2 text-sm font-semibold text-ink">{t.title}</h3>
+                  <DataTable table={t} form={form} setForm={setForm} highlights={highlights} />
+                </section>
+              ))}
 
-            <section>
-              <h3 className="mb-1.5 text-sm font-semibold text-ink">Financial summary</h3>
-              <div className="space-y-1.5">
-                <NumField label="Subtotal" k="subtotal" form={form} setForm={setForm} highlights={highlights} />
-                <NumField label="Tax" k="tax" form={form} setForm={setForm} highlights={highlights} />
-                <NumField label="Discount" k="discount" form={form} setForm={setForm} highlights={highlights} />
-                <NumField label="Shipping" k="shipping" form={form} setForm={setForm} highlights={highlights} />
-                <div className="pt-1"><NumField label="Grand total" k="total" form={form} setForm={setForm} highlights={highlights} strong /></div>
-              </div>
-            </section>
+            {typeSchema.summary?.length > 0 && (
+              <section>
+                <h3 className="mb-1.5 text-sm font-semibold text-ink">{typeSchema.category === "financial" ? "Financial summary" : "Key amounts"}</h3>
+                <div className="space-y-1.5">
+                  {typeSchema.summary.map((k, i) => {
+                    const f = typeSchema.fields[k];
+                    if (!f) return null;
+                    const strong = i === typeSchema.summary.length - 1;
+                    return (
+                      <div key={k}>
+                        {strong && <div className="pt-1" />}
+                        <NumField label={f.label} k={k} form={form} setForm={setForm} highlights={highlights} strong={strong} />
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {docs.length > 1 && (
               <section>

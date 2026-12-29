@@ -26,6 +26,7 @@ const useMedia = (query) => {
 function App() {
   const [key, setKey] = useState(() => sessionStorage.getItem("key") || "");
   const [cfg, setCfg] = useState(null);
+  const [schema, setSchema] = useState(null);
   const [filter, setFilter] = useState("all");
   const dialog = useRef();
   const [dialogMode, setDialogMode] = useState("settings");
@@ -95,6 +96,13 @@ function App() {
     return () => { alive = false; clearInterval(t); };
   }, [s, sem, key]);
 
+  // Load the document-type schema once per session
+  useEffect(() => {
+    let alive = true;
+    api("/doctypes").then((s) => { if (alive && s?.types) setSchema(s); }).catch(() => {});
+    return () => { alive = false; };
+  }, [key]);
+
   // Load settings and keep connection health fresh (e.g. after AI failures during extraction)
   useEffect(() => {
     sessionStorage.setItem("key", key);
@@ -122,7 +130,7 @@ function App() {
 
   const show = (d) => {
     setDoc(d);
-    setForm(d.result ? { ...d.result, line_items: d.result.line_items || [] } : null);
+    setForm(d.result ? { ...d.result } : null);
   };
 
   // Poll the selected document while it is queued/processing
@@ -180,7 +188,7 @@ function App() {
   };
 
   const baseline = useMemo(
-    () => (doc?.result ? JSON.stringify({ ...doc.result, line_items: doc.result.line_items || [] }) : null),
+    () => (doc?.result ? JSON.stringify({ ...doc.result }) : null),
     [doc?.result]
   );
   const dirty = !!(form && baseline && JSON.stringify(form) !== baseline);
@@ -210,6 +218,17 @@ function App() {
       const d = await api("/documents/" + doc.id);
       show(d);
       notify("Retrying processing…", "info");
+    } catch (e) { notify(e.message, "error"); }
+  };
+
+  const reprocess = async () => {
+    if (!doc) return;
+    try {
+      await api(`/documents/${doc.id}/reprocess`, { method: "POST" });
+      setForm(null);
+      const d = await api("/documents/" + doc.id);
+      show(d);
+      notify("Reprocessing with the latest detectors…", "info");
     } catch (e) { notify(e.message, "error"); }
   };
 
@@ -330,10 +349,12 @@ function App() {
       saving={saving}
       loadingDoc={loadingDoc}
       docs={docs}
+      schema={schema}
       onSave={save}
       onExport={download}
       onCompare={check}
       onRetry={retry}
+      onReprocess={reprocess}
     />
   );
 

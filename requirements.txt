@@ -5,6 +5,7 @@ httpx
 pandas
 openpyxl
 xlrd
+odfpy
 pymupdf
 pillow
 pytesseract
