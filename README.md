@@ -2,7 +2,7 @@
 
 AI provider can also be set in the app (gear icon). That key is stored unencrypted in the database, so restrict database access.
 
-UI source: frontend/ (React, Tailwind, shadcn-style components). Rebuild with `cd frontend && npm install && npm run build`.
+UI source: frontend/ (React and Tailwind). Rebuild with `cd frontend && npm install && npm run build`.
 
 Full stack (PostgreSQL + Redis): `DB_PASSWORD=letters-and-digits API_KEY=... docker compose up --build`, then open http://localhost:8000. Diagrams: docs/ARCHITECTURE.md.
 Needs Python 3.10+ and the Tesseract binary.

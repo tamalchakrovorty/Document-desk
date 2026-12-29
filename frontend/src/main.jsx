@@ -33,11 +33,10 @@ function App(){
  const save=async()=>{show(await api("/documents/"+doc.id,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(form)}));setMsg("Saved");load()}
  const check=async id=>{const r=await api(`/compare?a=${doc.id}&b=${id}`);setMsg(`Cross-check: ${r.status} ${r.mismatches.join(", ")}`)}
  const item=(n,c,v)=>setForm({...form,line_items:form.line_items.map((r,i)=>i===n?{...r,[c]:v}:r)})
- return <div><nav className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-7xl items-center justify-between p-4"><span className="text-xl font-bold text-brand">Care Guide</span><div className="flex items-center gap-3"><span className="text-sm text-slate-500">{cfg?.base_url?"AI: "+cfg.model:"Basic mode, no AI"}</span><button aria-label="Settings" className="cursor-pointer rounded-full p-2 hover:bg-slate-100" onClick={()=>dialog.current.showModal()}><Settings size={20}/></button></div></div></nav>
-  <div className="bg-brand text-white"><div className="mx-auto max-w-7xl px-4 py-8"><h1 className="text-3xl font-bold">Document desk</h1><p className="mt-1">Back-office document processing and verification</p></div></div>
+ return <div><nav className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-7xl items-center justify-between p-4"><h1 className="text-xl font-bold text-brand">Care Guide <span className="font-medium text-slate-700">Document desk</span></h1><div className="flex items-center gap-3"><span className="text-sm text-slate-500">{cfg?.base_url?"AI: "+cfg.model:"Basic mode, no AI"}</span><button aria-label="Settings" className="cursor-pointer rounded-full p-2 hover:bg-slate-100" onClick={()=>dialog.current.showModal()}><Settings size={20}/></button></div></div></nav>
   <div className="mx-auto max-w-7xl p-4">
   <SettingsDialog dialog={dialog} api={api} access={key} setAccess={setKey} cfg={cfg} setCfg={setCfg}/>
-  <div className="mb-4 grid grid-cols-3 gap-3">{[["Documents",docs.length],["Need review",docs.filter(d=>d.status==="needs_review").length],["Failed",docs.filter(d=>d.status==="failed").length]].map(([a,b])=><Card key={a}><p className="text-sm text-slate-500">{a}</p><p className="text-2xl font-semibold tabular-nums">{b}</p></Card>)}</div>
+  {docs.length>0&&(()=>{const done=docs.filter(d=>!["queued","processing"].includes(d.status)).length;return <div className="mb-3"><p className="mb-1 text-sm text-slate-600">{done} of {docs.length} listed documents processed</p><progress className="h-2 w-full accent-brand" value={done} max={docs.length}/></div>})()}
   <p role="status" className="mb-2 min-h-5 text-sm text-brand">{msg}</p>
   <main className="grid gap-4 lg:grid-cols-[22rem_1fr]">
    <aside className="space-y-3">

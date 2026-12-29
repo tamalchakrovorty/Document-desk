@@ -1,4 +1,4 @@
-// shadcn/ui-style primitives (copied-source convention, Tailwind + cva)
+// Small shared components (Tailwind)
 import {cva} from "class-variance-authority"; import {twMerge} from "tailwind-merge"
 const button=cva("inline-flex h-9 items-center justify-center rounded-full px-4 text-sm font-medium focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50 cursor-pointer",{variants:{variant:{default:"bg-brand text-white hover:bg-brand-dark",outline:"border border-slate-300 bg-white hover:bg-slate-100"}},defaultVariants:{variant:"default"}})
 export const Button=({variant,className,...p})=><button className={twMerge(button({variant}),className)} {...p}/>
