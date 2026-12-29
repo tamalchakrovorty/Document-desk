@@ -1,15 +1,47 @@
 import io, os, re, json, csv, time
 from concurrent.futures import ThreadPoolExecutor
 import pandas as pd, fitz, pytesseract, httpx
-from PIL import Image, ImageOps, ImageSequence
+from PIL import Image, ImageOps, ImageSequence, ImageFilter
+import numpy as np
 
 FIELDS = ["invoice_number","invoice_date","supplier_name","customer_name","subtotal","tax","total","currency"]
 
+LOW = "[LOW OCR QUALITY]"
+
+def deskew(g):
+    """Pick the small angle that makes text rows sharpest."""
+    small = g.copy(); small.thumbnail((800,800))
+    ink = ImageOps.invert(small).point(lambda p: 255 if p > 90 else 0)
+    score = lambda a: np.var(np.asarray(ink.rotate(a), dtype=float).sum(axis=1))
+    best = max(np.arange(-6, 6.5, 0.5), key=score)
+    return g.rotate(float(best), expand=True, fillcolor=255) if best else g
+
+def read(img, psm):
+    d = pytesseract.image_to_data(img, lang=os.getenv("OCR_LANG","eng"), config=f"--psm {psm}", output_type=pytesseract.Output.DICT)
+    lines, conf = {}, []
+    for n, word in enumerate(d["text"]):
+        if word.strip() and float(d["conf"][n]) >= 0:
+            lines.setdefault((d["block_num"][n], d["par_num"][n], d["line_num"][n]), []).append(word)
+            conf.append(float(d["conf"][n]))
+    mean = sum(conf)/len(conf) if conf else 0
+    return mean, "\n".join(" ".join(w) for w in lines.values())
+
 def ocr(img):
-    g = ImageOps.autocontrast(ImageOps.grayscale(img))
-    if g.width < 1500:
-        g = g.resize((g.width*2, g.height*2))
-    return pytesseract.image_to_string(g)
+    g = ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
+    try:  # fix sideways or upside-down scans
+        o = pytesseract.image_to_osd(g, output_type=pytesseract.Output.DICT)
+        if o["rotate"] and o["orientation_conf"] > 2:
+            g = g.rotate(-o["rotate"], expand=True, fillcolor=255)
+    except pytesseract.TesseractError:
+        pass
+    if g.width < 2000:
+        g = g.resize((g.width*2, g.height*2), Image.LANCZOS)
+    g = deskew(g)
+    best = read(g, 4)
+    if best[0] < 85:  # hard scan: also try a denoised version and another layout mode
+        clean = g.filter(ImageFilter.MedianFilter(3))
+        best = max(best, read(clean, 4), read(g, 3), key=lambda r: r[0])
+    return best[1] if best[0] >= 65 else best[1] + "\n" + LOW
 
 def extract_text(path):
     ext = path.rsplit(".",1)[-1].lower()
@@ -22,7 +54,7 @@ def extract_text(path):
             for n, page in enumerate(doc):
                 out.append(page.get_text().strip())
                 if len(out[n]) < 20:
-                    scans[n] = Image.open(io.BytesIO(page.get_pixmap(dpi=200).tobytes("png")))
+                    scans[n] = Image.open(io.BytesIO(page.get_pixmap(dpi=300).tobytes("png")))
                     if len(scans) >= 8: flush()  # bounds memory on long files
             flush()
         return "\f\n".join(out)

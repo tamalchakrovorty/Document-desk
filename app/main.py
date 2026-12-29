@@ -52,6 +52,7 @@ def check(i, result, text=None):
     others = [json.loads(r["result"]) for r in q("SELECT result FROM docs WHERE id!=? AND result IS NOT NULL", i)]
     errors = core.validate(result, others)
     if text and os.getenv("LLM_BASE_URL"): errors += core.ungrounded(result, text)
+    if text and core.LOW in text: errors.append("Scan quality is low, check the values against the original")
     status = "needs_review" if errors else "completed"
     q("UPDATE docs SET status=?,result=?,errors=? WHERE id=?", status, json.dumps(result), json.dumps(errors), i)
     log(i, status)
