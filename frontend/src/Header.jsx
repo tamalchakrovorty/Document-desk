@@ -52,7 +52,6 @@ export default function Header({ cfg, onConnectAI, onOpenSettings, onOpenDocs, s
         <IconButton aria-label="Settings" title="Settings" onClick={onOpenSettings}>
           <Settings size={19} />
         </IconButton>
-        <span aria-hidden="true" className="grid h-9 w-9 place-items-center rounded-full bg-brand-light text-xs font-semibold text-brand">CG</span>
       </div>
     </header>
   );
