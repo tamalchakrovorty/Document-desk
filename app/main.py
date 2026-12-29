@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, UploadFile, HTTPException, Depends, Header, Body
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from . import core
 
 DATA = os.getenv("DATA_DIR","data"); os.makedirs(DATA, exist_ok=True)
@@ -91,6 +92,8 @@ def get(i):
     d["history"] = q("SELECT event,at FROM history WHERE doc_id=?", i)
     return d
 
+app.mount("/assets", StaticFiles(directory="static/assets"), name="assets")
+
 @app.get("/")
 def home(): return FileResponse("static/index.html")
 
@@ -134,6 +137,12 @@ def compare(a: str, b: str):
     out = core.compare(x["result"], y["result"], y["text"], y["name"])
     log(a, f"compared with {y['name']}: {out['status']}")
     return out
+
+@app.get("/documents/{i}/file", dependencies=api)
+def original(i: str):
+    r = q("SELECT path FROM docs WHERE id=?", i)
+    if not r: raise HTTPException(404, "Not found")
+    return FileResponse(r[0]["path"])
 
 @app.get("/documents/{i}", dependencies=api)
 def detail(i: str): return get(i)
