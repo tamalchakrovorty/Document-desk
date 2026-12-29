@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Document desk</title>
+<style>body{font:15px system-ui;max-width:760px;margin:auto;padding:16px;color:#17233a;background:#f7f9fc}
+input,textarea,button{font:inherit;padding:8px;margin:4px 0}textarea{width:100%;box-sizing:border-box;height:300px}
+li{cursor:pointer;padding:8px 0;border-bottom:1px solid #d5dce8;list-style:none}ul{padding:0}b{color:#9a4b00}</style>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script>
+const h=React.createElement,{useState,useEffect}=React;
+function App(){
+ const [docs,setDocs]=useState([]),[s,setS]=useState(""),[doc,setDoc]=useState(null),[edit,setEdit]=useState(""),[msg,setMsg]=useState(""),[key,setKey]=useState(""),[sem,setSem]=useState(false),[cmp,setCmp]=useState("");
+ async function api(url,o={}){const r=await fetch(url,{...o,headers:{"x-api-key":key,...o.headers}});const j=await r.json();if(!r.ok){setMsg(JSON.stringify(j.detail));throw Error()}return j}
+ const load=()=>api(sem&&s?"/semantic?query="+encodeURIComponent(s):"/documents?search="+encodeURIComponent(s)).then(setDocs).catch(()=>{});
+ useEffect(()=>{load();const t=setInterval(load,2000);return()=>clearInterval(t)},[s,key,sem]);
+ const open=async id=>{const d=await api("/documents/"+id);setDoc(d);setCmp("");setEdit(JSON.stringify(d.result,null,2));setMsg("")};
+ async function upload(e){const f=new FormData();[...e.target.files].forEach(x=>f.append("files",x));const r=await api("/documents",{method:"POST",body:f});setMsg(r.filter(x=>x.error).map(x=>x.name+": "+x.error).join(", ")||"Uploaded");load()}
+ async function save(){let body;try{body=JSON.stringify(JSON.parse(edit))}catch{return setMsg("The JSON is not valid")}setDoc(await api("/documents/"+doc.id,{method:"PUT",headers:{"Content-Type":"application/json"},body}));setMsg("Saved");load()}
+ return h("main",null,h("h1",null,"Document desk"),
+  h("input",{type:"password",placeholder:"API key (if set)",onChange:e=>setKey(e.target.value)}),
+  h("div",null,h("input",{type:"file",multiple:true,onChange:upload})),
+  h("input",{placeholder:"Search documents",onChange:e=>setS(e.target.value)}),h("label",null,h("input",{type:"checkbox",onChange:e=>setSem(e.target.checked)}),"Search by meaning"),h("p",{role:"status"},msg),
+  h("ul",null,docs.map(d=>h("li",{key:d.id,onClick:()=>open(d.id)},d.name+" ",h("b",null,d.status)))),
+  doc&&h("section",null,h("h2",null,doc.name),doc.errors.map(e=>h("p",{key:e},"⚠ "+e)),
+   doc.result&&h("select",{value:"",onChange:async e=>{const r=await api("/compare?a="+doc.id+"&b="+e.target.value);setCmp(r.status+" "+r.mismatches.join(", "))}},h("option",{value:""},"Cross-check against…"),docs.filter(d=>d.id!==doc.id).map(d=>h("option",{key:d.id,value:d.id},d.name))),h("p",null,cmp),
+   doc.result?h("div",null,h("textarea",{value:edit,onChange:e=>setEdit(e.target.value)}),h("button",{onClick:save},"Save corrections"))
+   :h("button",{onClick:()=>api("/documents/"+doc.id+"/retry",{method:"POST"}).then(load)},"Retry")))
+}
+ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+</script>

@@ -1,0 +1,31 @@
+# Document Intelligence (MVP)
+
+Full stack (PostgreSQL + Redis): `DB_PASSWORD=letters-and-digits API_KEY=... docker compose up --build`, then open http://localhost:8000. Diagrams: docs/ARCHITECTURE.md.
+Needs Python 3.10+ and the Tesseract binary.
+
+    pip install -r requirements.txt
+    # AI extraction (optional; without it a basic regex extractor is used). Pick one:
+    #   OpenRouter: LLM_BASE_URL=https://openrouter.ai/api/v1
+    #   OpenAI:     LLM_BASE_URL=https://api.openai.com/v1
+    #   Claude:     LLM_BASE_URL=https://api.anthropic.com/v1
+    #   Local/free: LLM_BASE_URL=http://localhost:11434/v1  (Ollama, no key)
+    export LLM_BASE_URL=... LLM_MODEL=... LLM_API_KEY=...
+    # Docker: docker build -t docintel . && docker run -p 8000:8000 --env API_KEY=secret docintel
+    # Evaluation: python evaluate.py  (or: python evaluate.py my_labeled_folder)
+    export API_KEY=choose-a-secret
+    uvicorn app.main:app           # open http://localhost:8000 ; API docs at /docs
+    python -m pytest
+
+## Architecture
+    React page -> FastAPI -> background worker -> text/OCR -> LLM -> validation
+                     |______________ SQLite (docs, history) ______|
+
+## Schema
+docs(id, name, path, status, text, result JSON, errors JSON, created)
+history(doc_id, event, at)
+
+## Not done yet
+User accounts, pgvector, evaluation on real documents, demo video.
+
+## AI disclosure
+Code generated with Claude (Anthropic). The extraction prompt is in app/core.py.
