@@ -39,6 +39,7 @@ function App() {
   const [docs, setDocs] = useState([]);
   const [loadingDocs, setLoadingDocs] = useState(true);
   const [s, setS] = useState("");
+  const [limit, setLimit] = useState(100);
   const [sem, setSem] = useState(false);
   const [doc, setDoc] = useState(null);
   const [form, setForm] = useState(null);
@@ -82,7 +83,7 @@ function App() {
   };
   const api = (u, o) => req(u, o).then((r) => r.json());
 
-  const listUrl = () => (sem && s ? "/semantic?query=" + encodeURIComponent(s) : "/documents?search=" + encodeURIComponent(s));
+  const listUrl = () => (sem && s ? "/semantic?query=" + encodeURIComponent(s) : "/documents?search=" + encodeURIComponent(s) + "&limit=" + limit);
 
   // Poll the document list
   useEffect(() => {
@@ -94,7 +95,7 @@ function App() {
     load();
     const t = setInterval(load, 2500);
     return () => { alive = false; clearInterval(t); };
-  }, [s, sem, key]);
+  }, [s, sem, key, limit]);
 
   // Load the document-type schema once per session
   useEffect(() => {
@@ -333,6 +334,7 @@ function App() {
       sem={sem}
       onSem={setSem}
       onUpload={upload}
+      onMore={!sem && docs.length >= limit && limit < 5000 ? () => setLimit((n) => n + 100) : null}
       onOpen={open}
       selectedId={doc?.id}
       collapsed={collapsed}

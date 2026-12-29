@@ -1,5 +1,5 @@
 import os, time, tempfile
-os.environ["DATA_DIR"] = tempfile.mkdtemp(); os.environ.pop("LLM_BASE_URL",None); os.environ["EMBED"]="off"; os.environ.pop("API_KEY",None)
+os.environ["DATA_DIR"] = tempfile.mkdtemp(); os.environ.pop("LLM_BASE_URL",None); os.environ["EMBED"]="off"; os.environ.pop("API_KEY",None); os.environ["ALLOW_NO_AUTH"]="1"
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw, ImageFont
 import fitz, pandas as pd
@@ -46,7 +46,7 @@ def test_reject_type():
 def test_ai_extraction_merges_and_flags(monkeypatch):
     monkeypatch.setenv("LLM_BASE_URL","x")
     monkeypatch.setattr(core,"ask_llm",lambda t:{"invoice_number":"FAKE-1","total":5,"line_items":[]})
-    d = core.extract("Total: 5")
+    d = core.extract("Invoice\nTotal: 5")
     assert d["total"] == 5 and d["currency"] is None
     assert any("invoice_number" in e for e in core.ungrounded(d,"Total: 5"))
 
@@ -81,7 +81,7 @@ def test_llm_response_parsing(monkeypatch):
         def raise_for_status(self): pass
         def json(self): return {"choices":[{"message":{"content":'```json\n{"total": 3}\n```'}}]}
     monkeypatch.setattr(core.httpx,"post",lambda *a,**k:R())
-    assert core.extract("Total 3")["total"] == 3
+    assert core.extract("Invoice\nTotal 3")["total"] == 3
 
 def test_multipage_tiff(tmp_path):
     pages = []
@@ -131,7 +131,7 @@ def test_cross_check_columns_and_auto():
 def test_taxonomy_and_formats(tmp_path):
     import zipfile, json as _json
     from app import doctypes
-    assert len(doctypes.CATEGORIES) == 6
+    assert len(doctypes.CATEGORIES) == 7
     assert {"invoice","contract","sop","offer_letter","dataset","bank_statement"} <= set(doctypes.TYPES)
     r = core.regex_extract("CONTRACT AGREEMENT\nContract No: C-9\nDate: 2026-01-02\nParty A: A Ltd\nParty B: B Ltd")
     assert r["document_type"] == "contract" and r["contract_number"] == "C-9"
@@ -166,20 +166,21 @@ def test_classify_unknown_falls_back(monkeypatch):
     monkeypatch.setenv("LLM_BASE_URL","http://x")
     monkeypatch.setattr(core, "ask_llm", lambda t: {"total": 2})
     d = core.extract("Total 2")
-    assert d["document_type"] == "invoice"
+    assert d["document_type"] == "other" and d["type_guessed"]
 
 def test_bank_statement_detection_and_fields():
     txt = ("BRAC Bank Limited\nAccount No : 1601202480167001\n"
            "STATEMENT OF ACCOUNT FOR THE PERIOD 11-Nov-2022 TO 10-May-2023\n"
            "DATE PARTICULARS BALANCE\n"
            "15-Nov-2022 EFT/IC/BANK ASIA 42.32 42.32\n"
+           "15-Nov-2022 EFT/IC/BANK ASIA .08 42.40\n"
            "21-Nov-2022 IB/FTR/AKASH 10,000.00 10,042.40\n")
     r = core.regex_extract(txt, "bank_State.jpeg")
     assert r["document_type"] == "bank_statement" and r["category"] == "financial"
     assert r["bank_name"] == "BRAC Bank Limited"
     assert r["statement_period"] == "11-Nov-2022 to 10-May-2023"
     assert r["closing_balance"] == 10042.40
-    assert len(r["transactions"]) == 2
+    assert len(r["transactions"]) == 3
     assert core.validate(r) == []
 
 def test_reprocess_existing_document():
@@ -192,3 +193,43 @@ def test_reprocess_existing_document():
         if out["status"] not in ("queued","processing"): break
         time.sleep(.1)
     assert out["result"]["invoice_number"] == "OLD-1"
+
+def wait_all():
+    for _ in range(200):
+        if not any(d["status"] in ("queued","processing") for d in c.get("/documents?limit=5000").json()): return
+        time.sleep(.1)
+
+def test_reprocess_keeps_split_count():
+    p = fitz.open()
+    for n in ("R-1","R-2"): p.new_page().insert_text((50,50), TEXT.replace("INV-7",n))
+    i = run("re.pdf", p.tobytes())["id"]; wait_all()
+    count = lambda: sum(d["name"].startswith("re.pdf") for d in c.get("/documents?limit=5000").json())
+    assert count() == 2
+    c.post(f"/documents/{i}/reprocess"); wait_all()
+    assert count() == 2
+
+def test_other_month_is_not_a_duplicate():
+    a = {"document_type":"bank_statement","bank_name":"X","account_number":"1","statement_period":"Jan"}
+    assert core.validate({**a,"statement_period":"Feb"}, [a]) == []
+    assert "Duplicate invoice" in core.validate(a, [a])
+
+def test_detect_whole_words():
+    from app import doctypes
+    assert doctypes.detect("Please release the payment") == "other"
+    assert doctypes.detect("Agenda for the standard calendar") == "other"
+    assert doctypes.detect("Two invoices attached") == "invoice"
+
+def test_statement_balance_check():
+    txt = ("BRAC Bank Limited\nStatement of account\nBalance Forward 0.00 0.00 100.00\n"
+           "01-01-2026 Cash 50.00 150.00\n02-01-2026 DPS $000.00 100.00\n")
+    r = core.regex_extract(txt)
+    assert r["transactions"][0]["deposit"] == 50
+    assert "Transaction 2: balance does not match" in core.validate(r)
+
+def test_no_key_blocks_other_computers(monkeypatch):
+    monkeypatch.delenv("ALLOW_NO_AUTH")
+    assert c.get("/documents").status_code == 401
+
+def test_list_pages():
+    assert len(c.get("/documents?limit=2").json()) == 2
+    assert c.get("/documents?limit=2&offset=2").json() != c.get("/documents?limit=2").json()

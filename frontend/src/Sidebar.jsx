@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { PanelLeftClose, PanelLeftOpen, Upload, Search, X, Loader2 } from "lucide-react";
 import { Button, FileIcon, StatusDot, Skeleton, cn } from "./ui";
 
-export default function Sidebar({ docs, totalDocs, filter, loading, uploading, search, onSearch, sem, onSem, onUpload, onOpen, selectedId, collapsed, onToggleCollapse }) {
+export default function Sidebar({ docs, totalDocs, filter, loading, uploading, search, onSearch, sem, onSem, onUpload, onOpen, selectedId, collapsed, onToggleCollapse, onMore }) {
   const inputRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
 
@@ -133,6 +133,9 @@ export default function Sidebar({ docs, totalDocs, filter, loading, uploading, s
               );
             })}
           </ul>
+        )}
+        {!loading && onMore && (
+          <Button variant="outline" size="sm" className="mt-2 w-full" onClick={onMore}>Load more</Button>
         )}
       </div>
     </div>

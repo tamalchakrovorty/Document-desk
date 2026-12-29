@@ -3,13 +3,14 @@ import httpx
 import numpy as np
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
-from fastapi import FastAPI, UploadFile, HTTPException, Depends, Header, Body
+from fastapi import FastAPI, UploadFile, HTTPException, Depends, Header, Body, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from . import core, doctypes
 
 DATA = os.getenv("DATA_DIR","data"); os.makedirs(DATA, exist_ok=True)
 ALLOWED = set(doctypes.ALL_EXTENSIONS) | {"pdf","jpg","jpeg","png","tif","tiff","xlsx","xls","csv"}
+MAX_MB = int(os.getenv("MAX_UPLOAD_MB", "200"))
 pool = ThreadPoolExecutor(1)  # one worker keeps duplicate checks consistent
 
 def q(sql, *args):
@@ -49,14 +50,32 @@ def apply_settings():
 
 def log(i, e): q("INSERT INTO history(doc_id,event) VALUES(?,?)", i, e)
 
+def add_dkey():
+    """Indexed duplicate key, so a check no longer loads every earlier result. Fills old rows once."""
+    try: q("SELECT dkey FROM docs LIMIT 1")
+    except Exception:
+        try: q("ALTER TABLE docs ADD COLUMN dkey TEXT")
+        except Exception: pass  # the API and a worker can start at the same time
+        for r in q("SELECT id,result FROM docs WHERE result IS NOT NULL"):
+            q("UPDATE docs SET dkey=? WHERE id=?", core.dup_key(json.loads(r["result"]) or {}), r["id"])
+    q("CREATE INDEX IF NOT EXISTS docs_dkey ON docs(dkey)")
+
+add_dkey()
+
 def check(i, result, text=None, notes=()):
-    others = [json.loads(r["result"]) for r in q("SELECT result FROM docs WHERE id!=? AND result IS NOT NULL", i)]
+    notes = list(notes)
+    if result.pop("type_guessed", False):
+        notes.append("AI could not identify the type, so it was guessed from keywords")
+    if result.get("document_type") == "other":
+        notes.append("Unknown document type, choose the right one")
+    dkey = core.dup_key(result)
+    others = [json.loads(r["result"]) for r in q("SELECT result FROM docs WHERE dkey=? AND id!=? AND result IS NOT NULL", dkey, i)] if dkey else []
     errors = core.validate(result, others)
     if text and os.getenv("LLM_BASE_URL"): errors += core.ungrounded(result, text)
     if text and core.LOW in text: errors.append("Scan quality is low, check the values against the original")
-    errors += list(notes)
+    errors += notes
     status = "needs_review" if errors else "completed"
-    q("UPDATE docs SET status=?,result=?,errors=? WHERE id=?", status, json.dumps(result), json.dumps(errors), i)
+    q("UPDATE docs SET status=?,result=?,errors=?,dkey=? WHERE id=?", status, json.dumps(result), json.dumps(errors), dkey, i)
     log(i, status)
 
 def process(i):
@@ -73,16 +92,32 @@ def process(i):
             else:
                 text, rest = raw, []
             q("UPDATE docs SET text=? WHERE id=?", text, i)
+            # on reprocess, reuse the earlier split records instead of adding copies
+            old = {r["name"]: r["id"] for r in q("SELECT id,name FROM docs WHERE path=? AND id!=?", d["path"], i)}
             for n, part in enumerate(rest, 2):
-                child = uuid.uuid4().hex
-                q("INSERT INTO docs(id,name,path,status,text) VALUES(?,?,?,'queued',?)", child, f"{d['name']} #{n}", d["path"], part)
-                log(child, "split from "+i); enqueue(child)
+                name = f"{d['name']} #{n}"
+                child = old.pop(name, None)
+                if child:
+                    q("UPDATE docs SET status='queued',text=?,result=NULL,errors=NULL,dkey=NULL WHERE id=?", part, child)
+                else:
+                    child = uuid.uuid4().hex
+                    q("INSERT INTO docs(id,name,path,status,text) VALUES(?,?,?,'queued',?)", child, name, d["path"], part)
+                    log(child, "split from "+i)
+                enqueue(child)
+            for stale in old.values():
+                for table, column in (("docs","id"), ("history","doc_id"), ("vectors","doc_id")):
+                    q(f"DELETE FROM {table} WHERE {column}=?", stale)
         d = q("SELECT * FROM docs WHERE id=?", i)[0]
         single = len(q("SELECT id FROM docs WHERE path=?", d["path"])) == 1
         scan = d["path"].rsplit(".",1)[-1] in ("pdf","jpg","jpeg","png","tif","tiff")
         # poor OCR (including most handwriting): let a vision model read the pages
-        if core.LOW in text and scan and single and os.getenv("LLM_BASE_URL") and os.getenv("LLM_VISION") == "on":
-            imgs = core.page_images(d["path"])
+        imgs = []
+        # tables in bank statements are lost in OCR text, so read those from the image too
+        wanted = core.LOW in text or core.detect_type(text, d["name"]) == "bank_statement"
+        if wanted and scan and single and os.getenv("LLM_BASE_URL") and os.getenv("LLM_VISION") == "on":
+            try: imgs = core.page_images(d["path"])
+            except ValueError: log(i, "too many pages to read as images, used text")
+        if imgs:
             tid = core.classify("", imgs) or core.detect_type(text, d["name"])
             result = core.merge([core.ask_llm("", imgs, type_id=tid)], tid)
             check(i, result, None, ["Read from the image by AI, verify against the original"])
@@ -110,8 +145,11 @@ def process(i):
         q("UPDATE docs SET status='failed',errors=? WHERE id=?", json.dumps([err]), i)
         log(i, "failed")
 
-def auth(x_api_key: str = Header("")):
+def auth(request: Request, x_api_key: str = Header("")):
     k = os.getenv("API_KEY")
+    local = request.client and request.client.host in ("127.0.0.1", "::1")
+    if not k and not local and os.getenv("ALLOW_NO_AUTH") != "1":
+        raise HTTPException(401, "Set API_KEY on the server to use it from another computer")
     if k and not secrets.compare_digest(x_api_key.encode(), k.encode()):
         raise HTTPException(401, "Wrong API key")
 
@@ -139,6 +177,9 @@ def get(i):
     if inv:  # computed on read, so upload order does not matter
         for o in q("SELECT id,name,text,result FROM docs WHERE id!=? AND (lower(text) LIKE ? OR lower(coalesce(result,'')) LIKE ?)", i, f"%{inv}%", f"%{inv}%"):
             other = json.loads(o["result"] or "null")
+            period = core.PERIOD.get(tid)
+            if period and other and core.norm(period, other.get(period)) != core.norm(period, res.get(period)):
+                continue  # a different month or year is not the same document
             sheet = o["name"].lower().endswith(("csv","xlsx","xls","ods"))
             if sheet or core.norm(ident_key, (other or {}).get(ident_key)) == inv:
                 out = core.compare(d["result"], other, o["text"], o["name"])
@@ -155,11 +196,16 @@ def upload(files: list[UploadFile]):
     out = []
     for f in files:
         name = os.path.basename(f.filename or "file"); ext = name.rsplit(".",1)[-1].lower()
-        data = f.file.read(50*1024*1024+1)
-        if ext not in ALLOWED or len(data) > 50*1024*1024:
-            out.append({"name":name,"error":"Unsupported type or over 50 MB"}); continue
+        if ext not in ALLOWED:
+            out.append({"name":name,"error":"Unsupported type"}); continue
         i = uuid.uuid4().hex; path = f"{DATA}/{i}.{ext}"
-        with open(path,"wb") as h: h.write(data)
+        size, limit = 0, MAX_MB*1024*1024
+        with open(path,"wb") as h:
+            while size <= limit and (chunk := f.file.read(1024*1024)):
+                size += len(chunk); h.write(chunk)
+        if size > limit:
+            os.remove(path)
+            out.append({"name":name,"error":f"Over {MAX_MB} MB"}); continue
         q("INSERT INTO docs(id,name,path,status) VALUES(?,?,?,'queued')", i, name, path)
         log(i,"uploaded"); enqueue(i)
         out.append({"id":i,"name":name})
@@ -364,9 +410,9 @@ def doctype_schema():
     return doctypes.public_schema()
 
 @app.get("/documents", dependencies=api)
-def search(search: str = ""):
+def search(search: str = "", limit: int = 100, offset: int = 0):
     like = f"%{search}%"
-    return q("SELECT id,name,status,created FROM docs WHERE lower(name) LIKE lower(?) OR lower(text) LIKE lower(?) OR lower(result) LIKE lower(?) ORDER BY created DESC LIMIT 100", like, like, like)
+    return q("SELECT id,name,status,created FROM docs WHERE lower(name) LIKE lower(?) OR lower(text) LIKE lower(?) OR lower(result) LIKE lower(?) ORDER BY created DESC, id LIMIT ? OFFSET ?", like, like, like, max(1, min(limit, 5000)), max(0, offset))
 
 @app.get("/semantic", dependencies=api)
 def semantic(query: str):
@@ -400,7 +446,8 @@ def detail(i: str): return get(i)
 
 @app.put("/documents/{i}", dependencies=api)
 def correct(i: str, result: dict = Body(...)):
-    get(i); log(i,"corrected"); check(i, result); return get(i)
+    get(i); result.pop("unread_rows", None)  # the person has reviewed the rows
+    log(i,"corrected"); check(i, result); return get(i)
 
 @app.post("/documents/{i}/retry", dependencies=api)
 def retry(i: str):
@@ -410,7 +457,10 @@ def retry(i: str):
 @app.post("/documents/{i}/reprocess", dependencies=api)
 def reprocess(i: str):
     get(i)
-    q("UPDATE docs SET status='queued', text=NULL, result=NULL, errors=NULL WHERE id=?", i)
+    if q("SELECT 1 AS x FROM history WHERE doc_id=? AND event LIKE ?", i, "split from%"):
+        q("UPDATE docs SET status='queued', result=NULL, errors=NULL, dkey=NULL WHERE id=?", i)  # keep its own pages
+    else:
+        q("UPDATE docs SET status='queued', text=NULL, result=NULL, errors=NULL, dkey=NULL WHERE id=?", i)
     log(i, "reprocess requested"); enqueue(i)
     return {"ok":True}
 

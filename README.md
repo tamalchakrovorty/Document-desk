@@ -26,6 +26,9 @@ Needs Python 3.10+ and the Tesseract binary.
     uvicorn app.main:app           # open http://localhost:8000 ; API docs at /docs
     python -m pytest
 
+Without API_KEY the server answers only requests from the same computer (set ALLOW_NO_AUTH=1 to override, not recommended).
+MAX_UPLOAD_MB sets the upload limit (default 200).
+
 ## Architecture
     React page -> FastAPI -> background worker -> text/OCR -> LLM -> validation
                      |______________ SQLite (docs, history) ______|

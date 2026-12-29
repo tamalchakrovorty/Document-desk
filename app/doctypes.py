@@ -5,6 +5,9 @@ schema through GET /doctypes, so adding a type here automatically updates extrac
 validation and the details form.
 """
 
+import re
+
+
 def F(label, kind="text", placeholder=None):
     d = {"label": label, "type": kind}
     if placeholder:
@@ -22,7 +25,8 @@ TASKS = [{"key": "task", "label": "Task", "type": "text"},
          {"key": "status", "label": "Status", "type": "text"}]
 TRANSACTIONS = [{"key": "date", "label": "Date", "type": "text"},
                 {"key": "description", "label": "Description", "type": "text"},
-                {"key": "amount", "label": "Amount", "type": "number"},
+                {"key": "withdrawal", "label": "Withdrawal", "type": "number"},
+                {"key": "deposit", "label": "Deposit", "type": "number"},
                 {"key": "balance", "label": "Balance", "type": "number"}]
 INVENTORY = [{"key": "item", "label": "Item", "type": "text"},
              {"key": "quantity", "label": "Qty", "type": "number"},
@@ -71,9 +75,10 @@ TYPES["invoice"] = T(
     "Invoice", "financial",
     ["invoice", "bill to", "inv no", "ইনভয়েস", "চালান"],
     [("Document information", ["document_type", "invoice_number", "invoice_date", "currency"]),
-     ("Supplier & customer", ["supplier_name", "customer_name"]),
+     ("Supplier & customer", ["supplier_name", "supplier_bin", "customer_name", "customer_bin", "due_date"]),
      ("Line items", [])],
-    INVOICE_FIELDS,
+    {**INVOICE_FIELDS, "due_date": F("Due date", "date"),
+     "supplier_bin": F("Supplier BIN"), "customer_bin": F("Customer BIN")},
     required=["invoice_date", "supplier_name", "customer_name", "total", "currency"],
     numeric=["subtotal", "tax", "discount", "shipping", "total"],
     tables=[line_table()], summary=["subtotal", "tax", "discount", "shipping", "total"],
@@ -450,6 +455,13 @@ TYPES["archive"] = T(
      "description": F("Description", "textarea")},
     required=["title"], numeric=["file_count"], identifier="title")
 
+# Files that match nothing are no longer forced into "invoice"
+TYPES["other"] = T(
+    "Other / unknown", "other", [],
+    [("Key details", ["title", "date"]), ("Content", ["short_summary"])],
+    {"title": F("Title"), "date": F("Date", "date"), "short_summary": F("Summary", "textarea")},
+    required=["title"])
+
 CATEGORIES = [
     {"id": "financial", "label": "Financial & Accounting",
      "extensions": [".pdf", ".xlsx", ".xls", ".csv", ".ods"]},
@@ -463,6 +475,7 @@ CATEGORIES = [
      "extensions": [".docx", ".pdf", ".xlsx", ".odt"]},
     {"id": "project", "label": "Project & Data Records",
      "extensions": [".xlsx", ".csv", ".json", ".xml", ".zip"]},
+    {"id": "other", "label": "Other", "extensions": []},
 ]
 for _c in CATEGORIES:
     _c["types"] = [k for k, v in TYPES.items() if v["category"] == _c["id"]]
@@ -472,19 +485,26 @@ ALL_EXTENSIONS = sorted({e.lstrip(".") for c in CATEGORIES for e in c["extension
 
 
 def schema(type_id):
-    return TYPES.get(type_id) or TYPES["invoice"]
+    return TYPES.get(type_id) or TYPES["other"]
+
+
+def has_word(keyword, hay):
+    """Whole-word match, so "sop" does not match inside another word."""
+    if not keyword.isascii():
+        return keyword in hay
+    return re.search(r"(?<![a-z0-9])" + re.escape(keyword) + r"s?(?![a-z0-9])", hay) is not None
 
 
 def detect(text, filename=""):
-    """Keyword-score every type; default to invoice when nothing matches."""
+    """Keyword-score every type; "other" when nothing matches."""
     hay = (filename + "\n" + text).lower()
     name = filename.lower()
-    best, score = "invoice", 0
+    best, score = "other", 0
     for tid, t in TYPES.items():
         points = 0
         for kw in t["keywords"]:
-            if kw in name: points += 3
-            elif kw in hay: points += 1
+            if has_word(kw, name): points += 3
+            elif has_word(kw, hay): points += 1
         if tid == "bank_statement" and "bank" in name: points += 3
         if points > score:
             best, score = tid, points

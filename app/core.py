@@ -296,25 +296,60 @@ def enrich_bank_statement(text, out):
     if not out.get("statement_period"):
         m = re.search(r"(?i)for\s+the\s+period\s+([^\n]+?)(?:\s+to\s+([^\n]+))?(?:\n|$)", text)
         if m: out["statement_period"] = " to ".join(x.strip() for x in m.groups() if x)
+    money = r"[\d,]*\d(?:\.\d{1,2})?"
     if out.get("closing_balance") is None:
-        m = re.search(r"(?i)(?:closing\s+balance|balance\s+c/?f)[ \t]*:?[ \t]*([\d,]+\.\d{2})", text)
+        m = re.search(r"(?i)(?:closing\s+balance|balance\s+c/?f)[ \t]*:?[ \t]*(?:(?:BDT|Tk|USD)[ \t]*)?(" + money + ")", text)
         if m: out["closing_balance"] = num(m.group(1))
-    rows = []
+    if out.get("opening_balance") is None:
+        m = re.search(r"(?im)^.*(?:opening\s+balance|balance\s+forward|balance\s+b/?f)[^\n]*?([\d,]+\.\d{2})[ \t]*$", text)
+        if m: out["opening_balance"] = num(m.group(1))
+    rows, unread, previous = [], 0, out.get("opening_balance")
     for l in lines:
         m = re.match(r"^(\d{1,2}[-/][A-Za-z]{3}[-/]\d{2,4}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})\s+(.+)$", l)
         if not m: continue
         date, rest = m.groups()
-        nums = re.findall(r"[\d,]+\.\d{2}", rest)
-        if not nums: continue
+        nums = re.findall(r"[\d,]*\.\d{2}", rest)
+        desc = re.split(r"[\d,]*\.\d{2}", rest)[0].strip(" ,-$€")
+        if not nums or not desc:
+            unread += 1
+            continue
         balance = num(nums[-1])
-        amount = num(nums[-2]) if len(nums) >= 2 else balance
-        desc = re.split(r"[\d,]+\.\d{2}", rest)[0].strip(" ,-")
-        if desc: rows.append({"date": date, "description": desc[:120], "amount": amount, "balance": balance})
+        amount = num(nums[-2]) if len(nums) >= 2 else None
+        row = {"date": date, "description": desc[:120], "withdrawal": None, "deposit": None, "balance": balance}
+        # the direction comes from the balance change; the amount stays as read, so validate() can check it
+        if amount is not None and previous is not None:
+            row["deposit" if balance >= previous else "withdrawal"] = amount
+        elif amount is not None:
+            row["withdrawal" if re.search(r"(?i)withdraw|debit", desc) else "deposit"] = amount
+        previous = balance
+        rows.append(row)
     if rows:
         out["transactions"] = rows
         if out.get("closing_balance") is None:
             out["closing_balance"] = rows[-1]["balance"]
+    if unread:
+        out["unread_rows"] = unread
     return out
+
+def check_statement(d):
+    errors = []
+    account = d.get("account_number")
+    if account and not re.fullmatch(r"[0-9A-Za-z\- *]+", str(account)):
+        errors.append("Account number has unreadable characters")
+    previous = num(d.get("opening_balance"))
+    rows = d.get("transactions") or []
+    for n, row in enumerate(rows, 1):
+        balance = num(row.get("balance"))
+        out, inn = num(row.get("withdrawal")) or 0, num(row.get("deposit")) or 0
+        if previous is not None and balance is not None and abs(previous + inn - out - balance) > 0.01:
+            errors.append(f"Transaction {n}: balance does not match")
+        previous = balance
+    closing = num(d.get("closing_balance"))
+    if rows and closing is not None and previous is not None and abs(closing - previous) > 0.01:
+        errors.append("Closing balance does not match the last transaction")
+    if d.get("unread_rows"):
+        errors.append(f"{d['unread_rows']} transaction row(s) could not be read")
+    return errors
 
 def regex_extract(text, filename=""):
     tid = dt.detect(text, filename)
@@ -409,7 +444,7 @@ def ask_llm(text, images=(), type_id=None):
             time.sleep(2**attempt)
 
 def merge(parts, type_id=None):
-    tid = type_id or next((p.get("document_type") for p in parts if p.get("document_type") in dt.TYPES), None) or "invoice"
+    tid = type_id or next((p.get("document_type") for p in parts if p.get("document_type") in dt.TYPES), None) or "other"
     sch = dt.schema(tid)
     keys = [k for k in sch["fields"] if k not in ("document_type", "category")]
     d = {}
@@ -450,13 +485,17 @@ def extract(text, filename=""):
     if not os.getenv("LLM_BASE_URL"):
         return regex_extract(text, filename)
     global _active_type
-    tid = classify(text) or dt.detect(text or "", filename)
+    guess = classify(text)
+    tid = guess or dt.detect(text or "", filename)
     _active_type = tid
     try:
         parts = [ask_llm(c) for c in chunks(text)]
     finally:
         _active_type = None
-    return merge(parts, tid)
+    result = merge(parts, tid)
+    if not guess:
+        result["type_guessed"] = True
+    return result
 
 def page_images(path, limit=10):
     if path.lower().endswith("pdf"):
@@ -572,6 +611,25 @@ def embed(text):
     vecs = list(_model.embed(chunks(text, 1500)))
     return [v.tolist() for v in vecs]
 
+# types whose identifier repeats every period: the period is part of the identity
+PERIOD = {"bank_statement": "statement_period", "balance_sheet": "as_of_date", "profit_loss": "period",
+          "appraisal": "review_date", "tax_filing": "tax_period"}
+
+def dup_key(x):
+    xid = x.get("document_type") if x.get("document_type") in dt.TYPES else "invoice"
+    if xid == "other":
+        return None
+    ik = dt.schema(xid).get("identifier")
+    if xid in PERIOD:
+        period = norm(PERIOD[xid], x.get(PERIOD[xid]))
+        return json.dumps([xid, norm(ik, x[ik]), period]) if x.get(ik) and period else None
+    for field in (ik, "invoice_number"):
+        if field and x.get(field):
+            return json.dumps([xid, norm(field, x[field]), norm("supplier_name", x.get("supplier_name"))])
+    k = [norm("supplier_name", x.get("supplier_name")), day(x.get("invoice_date") or x.get("date")),
+         num(x.get("total") or x.get("amount"))]
+    return json.dumps([xid] + k) if all(k) else None
+
 def validate(d, others=()):
     tid = d.get("document_type") if d.get("document_type") in dt.TYPES else "invoice"
     sch = dt.schema(tid)
@@ -596,15 +654,9 @@ def validate(d, others=()):
         qty, price, amt = (num(item.get(k)) for k in ("quantity","unit_price","amount"))
         if None not in (qty,price,amt) and abs(qty*price-amt) > 0.01:
             errors.append(f"Line {n}: quantity x unit price does not equal amount")
-    def key(x):
-        xid = x.get("document_type") if x.get("document_type") in dt.TYPES else "invoice"
-        xs = dt.schema(xid)
-        ik = xs.get("identifier")
-        if ik and x.get(ik): return (xid, norm(ik, x[ik]), norm("supplier_name", x.get("supplier_name")))
-        if x.get("invoice_number"): return (xid, norm("invoice_number", x["invoice_number"]), norm("supplier_name", x.get("supplier_name")))
-        k = (norm("supplier_name",x.get("supplier_name")), day(x.get("invoice_date") or x.get("date")), num(x.get("total") or x.get("amount")))
-        return (xid,) + k if all(k) else None
     dup_msg = "Duplicate invoice" if tid in ("invoice","receipt") or sch["category"] == "financial" else "Duplicate document"
-    if key(d) and any(key(o)==key(d) for o in others):
+    if tid == "bank_statement":
+        errors += check_statement(d)
+    if dup_key(d) and any(dup_key(o) == dup_key(d) for o in others):
         errors.append(dup_msg)
     return errors
