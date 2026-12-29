@@ -19,27 +19,7 @@ tests/test_app.py::test_line_math PASSED                                 [ 68%]
 tests/test_app.py::test_llm_response_parsing PASSED                      [ 75%]
 tests/test_app.py::test_multipage_tiff PASSED                            [ 81%]
 tests/test_app.py::test_settings_never_leak_key PASSED                   [ 87%]
-tests/test_app.py::test_bangla_receipt FAILED                            [ 93%]
+tests/test_app.py::test_bangla_receipt PASSED                            [ 93%]
 tests/test_app.py::test_bangla_ocr PASSED                                [100%]
 
-=================================== FAILURES ===================================
-_____________________________ test_bangla_receipt ______________________________
-
-    def test_bangla_receipt():
-        r = core.regex_extract("ক্যাশ মেমো\nবিক্রেতা: করিম স্টোর\nতারিখ: ০১/১২/২০২৬\nমোট: ৫০০ টাকা")
-        assert (r["document_type"], r["total"], r["currency"]) == ("receipt", 500, "BDT")
->       assert core.validate(r) == []
-E       AssertionError: assert ['Missing invoice_date'] == []
-E         
-E         Left contains one more item: 'Missing invoice_date'
-E         
-E         Full diff: (-: missing in left side, +: extra in left side)
-E         - []
-E         + [
-E         +     'Missing invoice_date',
-E         + ]
-
-tests/test_app.py:108: AssertionError
-=========================== short test summary info ============================
-FAILED tests/test_app.py::test_bangla_receipt - AssertionError: assert ['Miss...
-========================= 1 failed, 15 passed in 2.59s =========================
+============================== 16 passed in 2.10s ==============================

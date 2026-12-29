@@ -107,7 +107,7 @@ def regex_extract(text):
     return {
       "document_type": "receipt" if receipt else "invoice",
       "invoice_number": find(r"(?:(?:invoice|receipt|memo)[ \t]*(?:no\.?|number|#)|(?:চালান|ইনভয়েস|রশিদ|রসিদ|মেমো)[ \t]*(?:নং|নম্বর))"+sep+r"([A-Z0-9\-/]+)"),
-      "invoice_date": find(r"(?:date|তারিখ)"+sep+r"([0-9A-Za-z\-/ ]+)"),
+      "invoice_date": find(r"(?:date|তারিখ)"+sep+r"([\dA-Za-z\-/ ]+)"),
       "supplier_name": find(r"^(?:supplier|vendor|from|সরবরাহকারী|বিক্রেতা)"+sep+r"([^,\n]+)"),
       "customer_name": find(r"^(?:customer|bill\s*to|ক্রেতা|গ্রাহক)"+sep+r"([^,\n]+)"),
       "subtotal": num(find(r"(?:sub\s*total|উপ[ \t-]*মোট)"+amount)),
