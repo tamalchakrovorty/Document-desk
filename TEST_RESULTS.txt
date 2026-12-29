@@ -3,21 +3,43 @@ platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /usr/bin/python
 cachedir: .pytest_cache
 rootdir: /home/claude/docintel
 plugins: platformdirs-4.13.0, anyio-4.16.0, huggingface_hub-2.8.0
-collecting ... collected 14 items
+collecting ... collected 16 items
 
-tests/test_app.py::test_pdf_then_duplicate PASSED                        [  7%]
-tests/test_app.py::test_corrupt_and_retry PASSED                         [ 14%]
-tests/test_app.py::test_spreadsheets PASSED                              [ 21%]
-tests/test_app.py::test_ocr PASSED                                       [ 28%]
-tests/test_app.py::test_validation PASSED                                [ 35%]
-tests/test_app.py::test_reject_type PASSED                               [ 42%]
-tests/test_app.py::test_ai_extraction_merges_and_flags PASSED            [ 50%]
-tests/test_app.py::test_cross_verification PASSED                        [ 57%]
-tests/test_app.py::test_multi_invoice_pdf PASSED                         [ 64%]
-tests/test_app.py::test_api_correction_and_errors PASSED                 [ 71%]
-tests/test_app.py::test_line_math PASSED                                 [ 78%]
-tests/test_app.py::test_llm_response_parsing PASSED                      [ 85%]
-tests/test_app.py::test_multipage_tiff PASSED                            [ 92%]
-tests/test_app.py::test_settings_never_leak_key PASSED                   [100%]
+tests/test_app.py::test_pdf_then_duplicate PASSED                        [  6%]
+tests/test_app.py::test_corrupt_and_retry PASSED                         [ 12%]
+tests/test_app.py::test_spreadsheets PASSED                              [ 18%]
+tests/test_app.py::test_ocr PASSED                                       [ 25%]
+tests/test_app.py::test_validation PASSED                                [ 31%]
+tests/test_app.py::test_reject_type PASSED                               [ 37%]
+tests/test_app.py::test_ai_extraction_merges_and_flags PASSED            [ 43%]
+tests/test_app.py::test_cross_verification PASSED                        [ 50%]
+tests/test_app.py::test_multi_invoice_pdf PASSED                         [ 56%]
+tests/test_app.py::test_api_correction_and_errors PASSED                 [ 62%]
+tests/test_app.py::test_line_math PASSED                                 [ 68%]
+tests/test_app.py::test_llm_response_parsing PASSED                      [ 75%]
+tests/test_app.py::test_multipage_tiff PASSED                            [ 81%]
+tests/test_app.py::test_settings_never_leak_key PASSED                   [ 87%]
+tests/test_app.py::test_bangla_receipt FAILED                            [ 93%]
+tests/test_app.py::test_bangla_ocr PASSED                                [100%]
 
-============================== 14 passed in 1.65s ==============================
+=================================== FAILURES ===================================
+_____________________________ test_bangla_receipt ______________________________
+
+    def test_bangla_receipt():
+        r = core.regex_extract("ক্যাশ মেমো\nবিক্রেতা: করিম স্টোর\nতারিখ: ০১/১২/২০২৬\nমোট: ৫০০ টাকা")
+        assert (r["document_type"], r["total"], r["currency"]) == ("receipt", 500, "BDT")
+>       assert core.validate(r) == []
+E       AssertionError: assert ['Missing invoice_date'] == []
+E         
+E         Left contains one more item: 'Missing invoice_date'
+E         
+E         Full diff: (-: missing in left side, +: extra in left side)
+E         - []
+E         + [
+E         +     'Missing invoice_date',
+E         + ]
+
+tests/test_app.py:108: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_app.py::test_bangla_receipt - AssertionError: assert ['Miss...
+========================= 1 failed, 15 passed in 2.59s =========================

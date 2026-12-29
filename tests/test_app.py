@@ -101,3 +101,16 @@ def test_settings_never_leak_key():
     finally:
         q("DELETE FROM settings")
         for k in ("LLM_BASE_URL","LLM_MODEL","LLM_API_KEY"): os.environ.pop(k,None)
+
+def test_bangla_receipt():
+    r = core.regex_extract("ক্যাশ মেমো\nবিক্রেতা: করিম স্টোর\nতারিখ: ০১/১২/২০২৬\nমোট: ৫০০ টাকা")
+    assert (r["document_type"], r["total"], r["currency"]) == ("receipt", 500, "BDT")
+    assert core.validate(r) == []
+
+def test_bangla_ocr(tmp_path):
+    f = ImageFont.truetype("/usr/share/fonts/truetype/lohit-bengali/Lohit-Bengali.ttf", 44)
+    im = Image.new("RGB",(900,300),"white")
+    ImageDraw.Draw(im).multiline_text((40,40),"ক্যাশ মেমো\nমোট: ৫০০ টাকা",fill="black",font=f,spacing=30)
+    im.save(tmp_path/"b.png")
+    t = core.extract_text(str(tmp_path/"b.png"))
+    assert "500" in t and "মোট" in t

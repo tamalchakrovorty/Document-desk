@@ -1,2 +1,2 @@
 old 33/96 {'tilt': '12/24', 'noise': '0/24', 'blur': '21/24', 'sideways': '0/24'} 0.4s/page
-new 85/96 {'tilt': '22/24', 'noise': '24/24', 'blur': '19/24', 'sideways': '20/24'} 1.8s/page
+new 85/96 {'tilt': '22/24', 'noise': '24/24', 'blur': '19/24', 'sideways': '20/24'} 1.9s/page
