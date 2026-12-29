@@ -22,7 +22,8 @@ def page(n):
     if kind=="sideways": im = im.rotate(90,expand=True)
     return im, vals, kind
 
-for name, fn in (("old",old),("new",core.ocr)):
+if __name__ == "__main__":
+ for name, fn in (("old",old),("new",core.ocr)):
     hit = {}; t = time.time()
     for n in range(24):
         im, vals, kind = page(n); text = fn(im)
