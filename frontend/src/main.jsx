@@ -39,6 +39,8 @@ function App() {
   const [docs, setDocs] = useState([]);
   const [loadingDocs, setLoadingDocs] = useState(true);
   const [s, setS] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
   const [limit, setLimit] = useState(100);
   const [sem, setSem] = useState(false);
   const [doc, setDoc] = useState(null);
@@ -83,7 +85,13 @@ function App() {
   };
   const api = (u, o) => req(u, o).then((r) => r.json());
 
-  const listUrl = () => (sem && s ? "/semantic?query=" + encodeURIComponent(s) : "/documents?search=" + encodeURIComponent(s) + "&limit=" + limit);
+  const listUrl = () => {
+    const tf = typeFilter ? "&document_type=" + encodeURIComponent(typeFilter) : "";
+    const cf = categoryFilter ? "&category=" + encodeURIComponent(categoryFilter) : "";
+    return sem && s
+      ? "/semantic?query=" + encodeURIComponent(s) + tf + cf
+      : "/documents?search=" + encodeURIComponent(s) + "&limit=" + limit + tf + cf;
+  };
 
   // Poll the document list
   useEffect(() => {
@@ -95,7 +103,7 @@ function App() {
     load();
     const t = setInterval(load, 2500);
     return () => { alive = false; clearInterval(t); };
-  }, [s, sem, key, limit]);
+  }, [s, sem, key, limit, typeFilter, categoryFilter]);
 
   // Load the document-type schema once per session
   useEffect(() => {
@@ -334,6 +342,14 @@ function App() {
       sem={sem}
       onSem={setSem}
       onUpload={upload}
+      schema={schema}
+      typeFilter={typeFilter}
+      onTypeFilter={(v) => { setTypeFilter(v); setLimit(100); }}
+      categoryFilter={categoryFilter}
+      onCategoryFilter={(v) => {
+        setCategoryFilter(v); setLimit(100);
+        if (v && typeFilter && schema?.types?.[typeFilter]?.category !== v) setTypeFilter("");
+      }}
       onMore={!sem && docs.length >= limit && limit < 5000 ? () => setLimit((n) => n + 100) : null}
       onOpen={open}
       selectedId={doc?.id}

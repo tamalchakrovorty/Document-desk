@@ -91,7 +91,7 @@ export const StatusBadge = ({ status }) => {
 export const fileKind = (name = "") => {
   const ext = name.toLowerCase().split(".").pop();
   if (ext === "pdf") return { kind: "pdf", color: "text-red-500" };
-  if (["jpg", "jpeg", "png", "tif", "tiff"].includes(ext)) return { kind: "image", color: "text-violet-500" };
+  if (["jpg", "jpeg", "png", "tif", "tiff", "webp"].includes(ext)) return { kind: "image", color: "text-violet-500" };
   if (["csv", "xlsx", "xls", "ods"].includes(ext)) return { kind: "sheet", color: "text-emerald-600" };
   return { kind: "other", color: "text-slate-500" };
 };

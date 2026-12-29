@@ -60,11 +60,12 @@ COMMON_SECTION = ("Document information", ["title", "date", "reference_number", 
 INVOICE_FIELDS = {
     "document_type": F("Document type", "select"),
     "invoice_number": F("Invoice number"), "invoice_date": F("Invoice date", "date"),
+    "due_date": F("Due date", "date"),
     "supplier_name": F("Supplier name"), "customer_name": F("Customer name"),
     "currency": F("Currency", placeholder="e.g. USD"),
     "subtotal": F("Subtotal", "number"), "tax": F("Tax", "number"),
     "discount": F("Discount", "number"), "shipping": F("Shipping", "number"),
-    "total": F("Grand total", "number"),
+    "total": F("Grand total", "number"), "amount_due": F("Amount due", "number"),
 }
 RECEIPT_FIELDS = {**INVOICE_FIELDS, "invoice_number": F("Receipt number")}
 
@@ -74,58 +75,59 @@ TYPES = {}
 TYPES["invoice"] = T(
     "Invoice", "financial",
     ["invoice", "bill to", "inv no", "ইনভয়েস", "চালান"],
-    [("Document information", ["document_type", "invoice_number", "invoice_date", "currency"]),
-     ("Supplier & customer", ["supplier_name", "supplier_bin", "customer_name", "customer_bin", "due_date"]),
+    [("Document information", ["document_type", "invoice_number", "invoice_date", "due_date", "currency"]),
+     ("Supplier & customer", ["supplier_name", "supplier_bin", "customer_name", "customer_bin"]),
      ("Line items", [])],
-    {**INVOICE_FIELDS, "due_date": F("Due date", "date"),
-     "supplier_bin": F("Supplier BIN"), "customer_bin": F("Customer BIN")},
+    {**INVOICE_FIELDS, "supplier_bin": F("Supplier BIN"), "customer_bin": F("Customer BIN")},
     required=["invoice_date", "supplier_name", "customer_name", "total", "currency"],
-    numeric=["subtotal", "tax", "discount", "shipping", "total"],
-    tables=[line_table()], summary=["subtotal", "tax", "discount", "shipping", "total"],
+    numeric=["subtotal", "tax", "discount", "shipping", "total", "amount_due"],
+    tables=[line_table()], summary=["subtotal", "tax", "discount", "shipping", "total", "amount_due"],
     identifier="invoice_number")
 TYPES["receipt"] = T(
     "Receipt", "financial",
     ["receipt", "cash memo", "রশিদ", "রসিদ", "ক্যাশ মেমো"],
-    [("Document information", ["document_type", "invoice_number", "invoice_date", "currency"]),
+    [("Document information", ["document_type", "invoice_number", "invoice_date", "due_date", "currency"]),
      ("Supplier & customer", ["supplier_name", "customer_name"]),
      ("Line items", [])],
     RECEIPT_FIELDS,
     required=["invoice_date", "supplier_name", "total", "currency"],
-    numeric=["subtotal", "tax", "discount", "shipping", "total"],
-    tables=[line_table()], summary=["subtotal", "tax", "discount", "shipping", "total"],
+    numeric=["subtotal", "tax", "discount", "shipping", "total", "amount_due"],
+    tables=[line_table()], summary=["subtotal", "tax", "discount", "shipping", "total", "amount_due"],
     identifier="invoice_number")
 TYPES["purchase_order"] = T(
     "Purchase Order", "financial",
     ["purchase order", "p.o.", "po number", "ক্রয় আদেশ"],
-    [("Document information", ["po_number", "date", "delivery_date", "currency"]),
+    [("Document information", ["po_number", "date", "due_date", "delivery_date", "currency"]),
      ("Parties", ["supplier_name", "buyer_name"]),
      ("Terms", ["payment_terms"]),
      ("Line items", [])],
     {"po_number": F("PO number"), "date": F("Order date", "date"),
+     "due_date": F("Due date", "date"),
      "delivery_date": F("Delivery date", "date"), "currency": F("Currency"),
      "supplier_name": F("Supplier"), "buyer_name": F("Buyer"),
      "payment_terms": F("Payment terms"),
      "subtotal": F("Subtotal", "number"), "tax": F("Tax", "number"),
      "discount": F("Discount", "number"), "shipping": F("Shipping", "number"),
-     "total": F("Grand total", "number")},
+     "total": F("Grand total", "number"), "amount_due": F("Amount due", "number")},
     required=["po_number", "date", "supplier_name", "total"],
-    numeric=["subtotal", "tax", "discount", "shipping", "total"],
-    tables=[line_table()], summary=["subtotal", "tax", "discount", "shipping", "total"],
+    numeric=["subtotal", "tax", "discount", "shipping", "total", "amount_due"],
+    tables=[line_table()], summary=["subtotal", "tax", "discount", "shipping", "total", "amount_due"],
     identifier="po_number")
 for _id, _label, _kw in (("debit_note", "Debit Note", ["debit note", "ডেবিট নোট"]),
                          ("credit_note", "Credit Note", ["credit note", "ক্রেডিট নোট"])):
     TYPES[_id] = T(
         _label, "financial", _kw,
-        [("Document information", ["note_number", "date", "currency"]),
+        [("Document information", ["note_number", "date", "due_date", "currency"]),
          ("Parties", ["supplier_name", "customer_name"]),
          ("Details", ["reason"]),
          ("Line items", [])],
-        {"note_number": F("Note number"), "date": F("Date", "date"), "currency": F("Currency"),
+        {"note_number": F("Note number"), "date": F("Date", "date"),
+         "due_date": F("Due date", "date"), "currency": F("Currency"),
          "supplier_name": F("Supplier"), "customer_name": F("Customer"), "reason": F("Reason", "textarea"),
          "subtotal": F("Subtotal", "number"), "tax": F("Tax", "number"),
-         "total": F("Total", "number")},
-        required=["note_number", "date", "total"], numeric=["subtotal", "tax", "total"],
-        tables=[line_table()], summary=["subtotal", "tax", "total"], identifier="note_number")
+         "total": F("Total", "number"), "amount_due": F("Amount due", "number")},
+        required=["note_number", "date", "total"], numeric=["subtotal", "tax", "total", "amount_due"],
+        tables=[line_table()], summary=["subtotal", "tax", "total", "amount_due"], identifier="note_number")
 TYPES["voucher"] = T(
     "Voucher", "financial", ["voucher", "journal voucher", "ভাউচার"],
     [("Document information", ["voucher_number", "date", "currency"]),
@@ -173,10 +175,10 @@ TYPES["profit_loss"] = T(
     identifier="company_name")
 TYPES["tax_filing"] = T(
     "Tax Filing", "financial", ["tax return", "tax filing", "vat return", "কর রিটার্ন", "ভ্যাট রিটার্ন"],
-    [("Taxpayer", ["taxpayer_name", "tax_id", "tax_period", "filing_date"]),
+    [("Taxpayer", ["taxpayer_name", "tax_id", "tax_period", "filing_date", "due_date"]),
      ("Filing details", ["tax_type", "taxable_amount", "tax_amount", "currency"])],
     {"taxpayer_name": F("Taxpayer name"), "tax_id": F("Tax ID"), "tax_period": F("Tax period"),
-     "filing_date": F("Filing date", "date"), "tax_type": F("Tax type"),
+     "filing_date": F("Filing date", "date"), "due_date": F("Due date", "date"), "tax_type": F("Tax type"),
      "taxable_amount": F("Taxable amount", "number"), "tax_amount": F("Tax amount", "number"),
      "currency": F("Currency")},
     required=["taxpayer_name", "tax_period", "tax_amount"],
@@ -481,7 +483,7 @@ for _c in CATEGORIES:
     _c["types"] = [k for k, v in TYPES.items() if v["category"] == _c["id"]]
 
 ALL_EXTENSIONS = sorted({e.lstrip(".") for c in CATEGORIES for e in c["extensions"]} |
-                        {"jpeg", "tif", "tiff", "xls", "csv"})
+                        {"jpeg", "tif", "tiff", "webp", "xls", "csv"})
 
 
 def schema(type_id):

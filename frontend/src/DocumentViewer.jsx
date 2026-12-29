@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { renderAsync } from "docx-preview";
 import { Download, Maximize2, Minimize2, ZoomIn, ZoomOut, Scan, ChevronLeft, ChevronRight, FileText, FileSearch, Loader2 } from "lucide-react";
 import { Card, Button, IconButton, cn } from "./ui";
 
@@ -13,13 +14,15 @@ export default function DocumentViewer({ doc, file, loadingFile }) {
   const panelRef = useRef(null);
   const stageRef = useRef(null);
   const canvasRef = useRef(null);
+  const docxRef = useRef(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [stage, setStage] = useState({ w: 0, h: 0 });
 
   const isPdf = file?.type === "application/pdf" || /\.pdf$/i.test(doc?.name || "");
   const isTiff = /\.(tif|tiff)$/i.test(doc?.name || "");
   const isImage = !!file && file.type.startsWith("image/") && !isTiff && !isPdf;
-  const isOther = !!file && !isPdf && !isImage;
+  const isDocx = /\.docx$/i.test(doc?.name || "") || file?.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const isOther = !!file && !isPdf && !isImage && !isDocx;
 
   const [pdf, setPdf] = useState(null);
   const [numPages, setNumPages] = useState(0);
@@ -28,6 +31,9 @@ export default function DocumentViewer({ doc, file, loadingFile }) {
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState("");
   const [imgDims, setImgDims] = useState(null);
+  const [docxLoading, setDocxLoading] = useState(false);
+  const [docxError, setDocxError] = useState("");
+  const [docxPageW, setDocxPageW] = useState(816);
 
   // Fullscreen state
   useEffect(() => {
@@ -86,6 +92,47 @@ export default function DocumentViewer({ doc, file, loadingFile }) {
     setZoom(1);
   }, [file?.url]);
 
+  // Render DOCX in the browser
+  useEffect(() => {
+    setDocxError("");
+    setDocxLoading(false);
+    if (!isDocx || !file?.url) return;
+    let cancelled = false;
+    setDocxLoading(true);
+    (async () => {
+      try {
+        const buf = await (await fetch(file.url)).arrayBuffer();
+        if (cancelled || !docxRef.current) return;
+        docxRef.current.innerHTML = "";
+        await renderAsync(buf, docxRef.current, null, {
+          className: "docx",
+          inWrapper: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          breakPages: true,
+          ignoreLastRenderedPageBreak: true,
+          renderHeaders: true,
+          renderFooters: true,
+        });
+        if (cancelled) return;
+        const sec = docxRef.current.querySelector("section.docx");
+        if (sec) {
+          const z = parseFloat(docxRef.current.style.zoom) || 1;
+          const w = sec.getBoundingClientRect().width / z;
+          if (w > 100) setDocxPageW(w);
+        }
+      } catch {
+        if (!cancelled) setDocxError("Unable to preview this Word document. Showing the extracted text instead.");
+      } finally {
+        if (!cancelled) setDocxLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (docxRef.current) docxRef.current.innerHTML = "";
+    };
+  }, [file?.url, isDocx]);
+
   // Render current PDF page
   useEffect(() => {
     if (!pdf || !stage.w || !stage.h) return;
@@ -123,6 +170,11 @@ export default function DocumentViewer({ doc, file, loadingFile }) {
     return { w: Math.floor(imgDims.w * s), h: Math.floor(imgDims.h * s) };
   })();
 
+  // Fit the Word page to the viewer width; zoom multiplies the fit scale
+  const docxFit = stage.w ? Math.max(0.25, Math.min(1, (stage.w - 48) / docxPageW)) : 1;
+  const docxZoom = +(docxFit * zoom).toFixed(3);
+  const displayZoom = isDocx ? docxZoom : zoom;
+
   const downloadOriginal = () => {
     if (!file?.url) return;
     const a = document.createElement("a");
@@ -131,7 +183,7 @@ export default function DocumentViewer({ doc, file, loadingFile }) {
     a.click();
   };
 
-  const showToolbar = (isPdf && pdf) || (isImage && imgDims);
+  const showToolbar = (isPdf && pdf) || (isImage && imgDims) || (isDocx && !docxLoading && !docxError);
 
   return (
     <Card
@@ -223,6 +275,40 @@ export default function DocumentViewer({ doc, file, loadingFile }) {
               </div>
             )}
 
+            {file && isDocx && (
+              <div className="flex min-h-full w-full justify-center p-4 pb-20">
+                <div className="relative shrink-0" style={{ width: `${Math.round(docxPageW * docxZoom)}px` }}>
+                  {docxLoading && (
+                    <div className="absolute inset-0 z-10 grid place-items-center">
+                      <div className="flex items-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-sm text-muted shadow-card">
+                        <Loader2 size={16} className="animate-spin text-brand" /> Loading document…
+                      </div>
+                    </div>
+                  )}
+                  <div
+                    ref={docxRef}
+                    className={cn("docx-preview-host", (docxLoading || docxError) && "hidden")}
+                    style={{ zoom: docxZoom, width: `${docxPageW}px` }}
+                  />
+                  {docxError && (
+                    <div className="w-full rounded-[14px] border border-line bg-white p-4 shadow-card">
+                      <div className="mb-3 flex items-center justify-between gap-3">
+                        <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
+                          <FileText size={18} className="shrink-0 text-brand" />
+                          <span className="truncate">{doc.name}</span>
+                        </div>
+                        <Button variant="outline" size="sm" onClick={downloadOriginal}>
+                          <Download size={14} /> Download
+                        </Button>
+                      </div>
+                      <p className="mb-2 text-xs text-muted">{docxError}</p>
+                      <pre className="scroll-thin max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-700">{doc.text || "No text extracted."}</pre>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {file && isOther && (
               <div className="flex h-full items-start justify-center overflow-auto p-5">
                 <div className="w-full max-w-3xl rounded-[14px] border border-line bg-white p-4 shadow-card">
@@ -250,7 +336,7 @@ export default function DocumentViewer({ doc, file, loadingFile }) {
                 <IconButton size="iconSm" aria-label="Zoom out" title="Zoom out" onClick={() => setZoom((z) => Math.max(0.25, +(z / 1.15).toFixed(3)))}>
                   <ZoomOut size={16} />
                 </IconButton>
-                <span className="w-11 text-center text-xs font-medium tabular-nums text-slate-600">{Math.round(zoom * 100)}%</span>
+                <span className="w-11 text-center text-xs font-medium tabular-nums text-slate-600">{Math.round(displayZoom * 100)}%</span>
                 <IconButton size="iconSm" aria-label="Zoom in" title="Zoom in" onClick={() => setZoom((z) => Math.min(4, +(z * 1.15).toFixed(3)))}>
                   <ZoomIn size={16} />
                 </IconButton>

@@ -233,3 +233,71 @@ def test_no_key_blocks_other_computers(monkeypatch):
 def test_list_pages():
     assert len(c.get("/documents?limit=2").json()) == 2
     assert c.get("/documents?limit=2&offset=2").json() != c.get("/documents?limit=2").json()
+
+def test_webp_upload_and_ocr(tmp_path):
+    im = Image.new("RGB", (900, 200), "white")
+    ImageDraw.Draw(im).text((30, 60), "Invoice No: WEBP-1", fill="black", font=ImageFont.load_default(size=48))
+    p = tmp_path / "scan.webp"; im.save(p, "WEBP")
+    assert "WEBP-1" in core.extract_text(str(p))
+    d = run("scan.webp", p.read_bytes())
+    assert d["status"] not in ("failed",) and d["result"]["invoice_number"] == "WEBP-1"
+
+def test_export_all_formats():
+    d = run("exp.csv", b"Invoice No,EXP-1\nTotal,12")
+    for fmt in ("json", "csv", "xlsx"):
+        r = c.get(f"/export?format={fmt}")
+        assert r.status_code == 200
+        assert "attachment" in r.headers.get("content-disposition", "")
+        if fmt == "json":
+            data = r.json()
+            assert any(x["name"] == "exp.csv" and x["data"]["invoice_number"] == "EXP-1" for x in data)
+        elif fmt == "csv":
+            assert "exp.csv" in r.content.decode("utf-8-sig") and "EXP-1" in r.content.decode("utf-8-sig")
+        else:
+            import io
+            df = pd.read_excel(io.BytesIO(r.content), sheet_name="Documents")
+            assert any(df["name"] == "exp.csv")
+    assert c.get("/export?format=pdf").status_code == 422
+
+def test_export_filters():
+    d = run("filt.csv", b"CONTRACT AGREEMENT\nContract No: C-77\nDate: 2026-01-02\nParty A: A\nParty B: B")
+    j = c.get("/export?format=json&category=legal").json()
+    assert any(x["name"] == "filt.csv" for x in j)
+    assert all(x["category"] == "legal" for x in j)
+    j2 = c.get("/export?format=json&document_type=contract").json()
+    assert any(x["name"] == "filt.csv" for x in j2)
+    j3 = c.get(f"/export?format=json&ids={d['id']}").json()
+    assert [x["name"] for x in j3] == ["filt.csv"]
+    assert c.get("/export?format=json&category=doesnotexist").json() == []
+
+def test_due_date_and_amount_due_no_ai():
+    txt = ("Supplier: Acme Ltd\nCustomer: Beta Co\nInvoice No: DUE-1\nDate: 2026-12-01\n"
+           "Due Date: 2026-12-31\nSubtotal: 100.00\nTax: 15.00\nTotal: 115.00\n"
+           "Amount Due: 115.00\nCurrency: USD")
+    r = core.regex_extract(txt)
+    assert r["due_date"] == "2026-12-31"
+    assert r["amount_due"] == 115.0
+    assert r["total"] == 115.0
+    assert core.validate(r) == []
+    po = core.regex_extract("Purchase Order\nPO Number: PO-9\nDate: 2026-01-01\nSupplier: A\n"
+                            "Payment Due: 30 days\nTotal: 50\nBalance Due: 50")
+    assert po["document_type"] == "purchase_order" and po["due_date"] == "30 days"
+    assert po["amount_due"] == 50.0
+    from app import doctypes
+    for tid in ("invoice", "receipt", "purchase_order", "debit_note", "credit_note", "tax_filing"):
+        assert "due_date" in doctypes.TYPES[tid]["fields"]
+    for tid in ("invoice", "receipt", "purchase_order", "debit_note", "credit_note"):
+        assert "amount_due" in doctypes.TYPES[tid]["fields"]
+    assert core.compare({"document_type": "invoice", "invoice_number": "X1", "amount_due": 10, "due_date": "2026-01-01"},
+                        {"document_type": "invoice", "invoice_number": "X1", "amount_due": "10.00", "due_date": "2026-01-01"}, "", "b.pdf")["status"] == "match"
+
+def test_document_list_filters():
+    d1 = run("tf_inv.csv", b"Invoice No,TF-1\nTotal,10")
+    d2 = run("tf_con.csv", b"CONTRACT AGREEMENT\nContract No: TF-2\nDate: 2026-01-02\nParty A: A\nParty B: B")
+    inv = c.get("/documents?search=TF-&document_type=invoice").json()
+    assert [x["name"] for x in inv] == ["tf_inv.csv"]
+    assert inv[0]["document_type"] == "invoice" and inv[0]["category"] == "financial"
+    con = c.get("/documents?search=TF-&document_type=contract").json()
+    assert [x["name"] for x in con] == ["tf_con.csv"]
+    legal = c.get("/documents?search=TF-&category=legal").json()
+    assert [x["name"] for x in legal] == ["tf_con.csv"]

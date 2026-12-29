@@ -123,7 +123,7 @@ def raw_text(path):
                     if len(scans) >= 8: flush()  # bounds memory on long files
             flush()
         return "\f\n".join(out)
-    if ext in ("jpg","jpeg","png","tif","tiff"):
+    if ext in ("jpg","jpeg","png","tif","tiff","webp"):
         with Image.open(path) as im:
             return "\f\n".join(ocr(ImageOps.exif_transpose(f).convert("RGB")) for f in ImageSequence.Iterator(im))
     if ext in ("csv","xlsx","xls","ods"):
@@ -208,6 +208,8 @@ def schema(type_id):
 
 _ALIASES = {
     "date": ["date", "dated", "তারিখ"], "invoice_date": ["invoice date", "date", "তারিখ"],
+    "due_date": ["due date", "payment due", "payment due date", "due on", "due by", "due"],
+    "amount_due": ["amount due", "balance due", "due amount", "net payable", "payable"],
     "reference_number": ["reference number", "reference no", "ref no", "reference", "ref"],
     "title": ["title", "subject", "re", "document title"],
     "currency": ["currency"],
@@ -371,12 +373,15 @@ def regex_extract(text, filename=""):
       "document_type": "receipt" if receipt else "invoice",
       "category": "financial",
       "invoice_number": find(r"(?:(?:invoice|receipt|memo)[ \t]*(?:no\.?|number|#)|(?:চালান|ইনভয়েস|রশিদ|রসিদ|মেমো)[ \t]*(?:নং|নম্বর))"+sep+r"([A-Z0-9\-/]+)"),
-      "invoice_date": find(r"(?:date|তারিখ)"+sep+r"([\dA-Za-z\-/ ]+)"),
+      "invoice_date": find(r"(?<!due )(?:invoice[ \t]*date|date|তারিখ)"+sep+r"([\dA-Za-z\-/ ]+)"),
+      "due_date": find(r"(?:due[ \t]*date|payment[ \t]*due(?:[ \t]*date)?)"+sep+r"([\dA-Za-z\-/ ]+)")
+                  or find(r"(?:due[ \t]*(?:on|by))[ \t:]+([\dA-Za-z\-/ ]+)"),
       "supplier_name": find(r"^(?:supplier|vendor|from|সরবরাহকারী|বিক্রেতা)"+sep+r"([^,\n]+)"),
       "customer_name": find(r"^(?:customer|bill\s*to|ক্রেতা|গ্রাহক)"+sep+r"([^,\n]+)"),
       "subtotal": num(find(r"(?:sub\s*total|উপ[ \t-]*মোট)"+amount)),
       "tax": num(find(r"^(?:tax|vat|ভ্যাট|কর)(?:[ \t]*\([^)]*\))?"+amount)),
       "total": num(find(r"^(?:(?:grand[ \t]*)?total(?:[ \t]*due)?|সর্বমোট|মোট)"+amount)),
+      "amount_due": num(find(r"^(?:amount[ \t]*due|balance[ \t]*due|due[ \t]*amount|net[ \t]*payable)"+amount)),
       "currency": currency, "line_items": [],
       "discount": num(find(r"^(?:discount|ছাড়)"+amount)),
       "shipping": num(find(r"^(?:shipping|delivery(?:[ \t]*charge)?|ডেলিভারি(?:[ \t]*চার্জ)?)"+amount))}
@@ -532,7 +537,7 @@ def day(v):
     return str(v or "").strip().lower()
 
 def norm(f, v):
-    if f in MONEY or f in ("value","amount","salary","rent","revenue","net_profit","taxable_amount","tax_amount",
+    if f in MONEY or f in ("amount_due","value","amount","salary","rent","revenue","net_profit","taxable_amount","tax_amount",
                            "opening_balance","closing_balance","total_assets","total_liabilities","total_equity"):
         return num(v)
     return day(v) if (f.endswith("date") or f in ("date","as_of_date")) else " ".join(str(v or "").lower().split())

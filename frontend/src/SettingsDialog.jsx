@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Eye, EyeOff, Loader2, RefreshCw, CheckCircle2, AlertCircle, Info } from "lucide-react";
+import { Eye, EyeOff, Loader2, RefreshCw, CheckCircle2, AlertCircle, Info, Download, FileSpreadsheet, FileJson, FileText } from "lucide-react";
 import { Button, Input, Select } from "./ui";
 
 const PROVIDERS = {
@@ -58,6 +58,17 @@ export default function SettingsDialog({ dialog, api, access, setAccess, cfg, se
   const [models, setModels] = useState([]);
   const [showKey, setShowKey] = useState(false);
   const [changingKey, setChangingKey] = useState(false);
+  const [exporting, setExporting] = useState("");
+  const [exportNote, setExportNote] = useState({ text: "", kind: "success" });
+  const [exportView, setExportView] = useState(false);
+  const [exportFmt, setExportFmt] = useState("xlsx");
+  const [exportScope, setExportScope] = useState("all");
+  const [exportCategory, setExportCategory] = useState("");
+  const [exportType, setExportType] = useState("");
+  const [exportIds, setExportIds] = useState([]);
+  const [exportDocs, setExportDocs] = useState([]);
+  const [exportSchema, setExportSchema] = useState(null);
+  const [exportSearch, setExportSearch] = useState("");
   const providerRef = useRef(null);
   const isConnect = mode === "connect";
   // Only reset the editable form when the saved provider settings change — not when only health changes
@@ -75,9 +86,26 @@ export default function SettingsDialog({ dialog, api, access, setAccess, cfg, se
   // On open: show the persisted connection state, and focus the provider selector in Connect mode
   useEffect(() => {
     if (!openSeq) return;
+    setExportView(false);
+    setExportNote({ text: "", kind: "success" });
     setNote(healthNote(cfg?.base_url ? cfg.health : null));
     if (isConnect) setTimeout(() => providerRef.current?.focus(), 0);
   }, [openSeq]);
+
+  // Load schema + document list when the export view opens
+  useEffect(() => {
+    if (!exportView) return;
+    let alive = true;
+    Promise.all([
+      api("/doctypes").catch(() => null),
+      api("/documents?limit=5000").catch(() => []),
+    ]).then(([sch, docs]) => {
+      if (!alive) return;
+      setExportSchema(sch);
+      setExportDocs(Array.isArray(docs) ? docs : []);
+    });
+    return () => { alive = false; };
+  }, [exportView]);
 
   const normalize = (url) => String(url || "").trim().replace(/\/+$/, "");
   const preset = Object.keys(PROVIDERS).find((k) => PROVIDERS[k] === f.base_url) || "Custom";
@@ -133,8 +161,149 @@ export default function SettingsDialog({ dialog, api, access, setAccess, cfg, se
     setBusy(false);
   };
 
+  const exportData = async () => {
+    const fmt = exportFmt;
+    const params = new URLSearchParams({ format: fmt });
+    if (exportScope === "category") {
+      if (!exportCategory) { setExportNote({ text: "Choose a category first.", kind: "error" }); return; }
+      params.set("category", exportCategory);
+    } else if (exportScope === "type") {
+      if (!exportType) { setExportNote({ text: "Choose a document type first.", kind: "error" }); return; }
+      params.set("document_type", exportType);
+    } else if (exportScope === "individual") {
+      if (!exportIds.length) { setExportNote({ text: "Select at least one document.", kind: "error" }); return; }
+      params.set("ids", exportIds.join(","));
+    }
+    setExporting(fmt);
+    setExportNote({ text: "", kind: "success" });
+    try {
+      const r = await fetch(`/export?${params.toString()}`, { headers: { "x-api-key": access } });
+      if (!r.ok) {
+        const e = (await r.json().catch(() => ({}))).detail || "Export failed";
+        throw Error(typeof e === "string" ? e : "Export failed");
+      }
+      const blob = await r.blob();
+      const cd = r.headers.get("Content-Disposition") || "";
+      const m = cd.match(/filename="?([^"]+)"?/i);
+      const name = m?.[1] || `document-desk-export.${fmt}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setExportNote({ text: `Downloaded ${name}`, kind: "success" });
+    } catch (e) {
+      setExportNote({ text: e.message, kind: "error" });
+    }
+    setExporting("");
+  };
+  const exportCats = (exportSchema?.categories || []).filter((c) => c.types?.length);
+  const exportTypes = exportCats.flatMap((c) => c.types.map((tid) => ({ tid, label: exportSchema.types[tid]?.label || tid, cat: c.label })));
+  const visibleExportDocs = exportDocs.filter((d) => !exportSearch || d.name.toLowerCase().includes(exportSearch.toLowerCase()));
+  const toggleExportId = (id) => setExportIds((cur) => cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
+
   const custom = !models.length || !models.includes(f.model);
   const labelCls = "mb-1 block text-[13px] font-medium text-slate-600";
+
+  if (exportView) {
+    return (
+      <dialog ref={dialog} className="m-auto max-h-[calc(100dvh-2rem)] w-[min(34rem,94vw)] overflow-y-auto rounded-2xl border border-line bg-white p-5 shadow-xl backdrop:bg-slate-900/40">
+        <div className="space-y-3">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold tracking-tight text-ink">Export data</h2>
+            <p className="mt-0.5 text-xs text-muted">Choose a format and which documents to include.</p>
+          </div>
+
+          <div className="block">
+            <span className={labelCls}>Format</span>
+            <div className="flex flex-wrap gap-2">
+              {[
+                ["xlsx", "Excel (.xlsx)", FileSpreadsheet],
+                ["csv", "CSV (.csv)", FileText],
+                ["json", "JSON (.json)", FileJson],
+              ].map(([fmt, label, Icon]) => (
+                <Button key={fmt} variant={exportFmt === fmt ? "primary" : "outline"} size="sm" onClick={() => setExportFmt(fmt)}>
+                  <Icon size={13} /> {label}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <label className="block">
+            <span className={labelCls}>Include</span>
+            <Select value={exportScope} onChange={(e) => setExportScope(e.target.value)}>
+              <option value="all">All documents</option>
+              <option value="category">By category</option>
+              <option value="type">By document type</option>
+              <option value="individual">Individual documents</option>
+            </Select>
+          </label>
+
+          {exportScope === "category" && (
+            <label className="block">
+              <span className={labelCls}>Category</span>
+              <Select value={exportCategory} onChange={(e) => setExportCategory(e.target.value)}>
+                <option value="">Choose category…</option>
+                {exportCats.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </Select>
+            </label>
+          )}
+
+          {exportScope === "type" && (
+            <label className="block">
+              <span className={labelCls}>Document type</span>
+              <Select value={exportType} onChange={(e) => setExportType(e.target.value)}>
+                <option value="">Choose document type…</option>
+                {exportCats.map((c) => (
+                  <optgroup key={c.id} label={c.label}>
+                    {c.types.map((tid) => <option key={tid} value={tid}>{exportSchema?.types?.[tid]?.label || tid}</option>)}
+                  </optgroup>
+                ))}
+              </Select>
+            </label>
+          )}
+
+          {exportScope === "individual" && (
+            <div className="rounded-xl border border-line">
+              <div className="flex items-center gap-2 border-b border-line p-2">
+                <Input value={exportSearch} onChange={(e) => setExportSearch(e.target.value)} placeholder="Search documents" className="h-8 text-xs" />
+                <Button variant="outline" size="sm" onClick={() => setExportIds(visibleExportDocs.map((d) => d.id))}>All</Button>
+                <Button variant="outline" size="sm" onClick={() => setExportIds([])}>None</Button>
+              </div>
+              <div className="scroll-thin max-h-48 overflow-y-auto p-1">
+                {visibleExportDocs.length === 0 ? (
+                  <p className="p-3 text-center text-xs text-muted">No documents found.</p>
+                ) : visibleExportDocs.map((d) => (
+                  <label key={d.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
+                    <input type="checkbox" checked={exportIds.includes(d.id)} onChange={() => toggleExportId(d.id)} className="h-4 w-4 rounded border-line accent-[#4f46e5]" />
+                    <span className="min-w-0 flex-1 truncate" title={d.name}>{d.name}</span>
+                    <span className="shrink-0 text-[11px] text-muted">{String(d.status || "").replaceAll("_", " ")}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="border-t border-line px-3 py-1.5 text-xs text-muted">{exportIds.length} selected</p>
+            </div>
+          )}
+
+          {exportScope !== "individual" && (
+            <p className="text-xs text-muted">
+              {exportScope === "all" ? "All uploaded documents will be exported." : "Only documents matching this selection will be exported."}
+            </p>
+          )}
+
+          {exportNote.text && (
+            <p className={`text-xs ${exportNote.kind === "error" ? "text-danger" : "text-emerald-700"}`} role="status">{exportNote.text}</p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button variant="outline" onClick={() => { setExportView(false); setExportNote({ text: "", kind: "success" }); }}>Back</Button>
+            <Button disabled={!!exporting} onClick={exportData}>
+              {exporting ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} Download
+            </Button>
+          </div>
+        </div>
+      </dialog>
+    );
+  }
 
   return (
     <dialog ref={dialog} className="m-auto max-h-[calc(100dvh-2rem)] w-[min(34rem,94vw)] overflow-y-auto rounded-2xl border border-line bg-white p-5 shadow-xl backdrop:bg-slate-900/40">
@@ -256,6 +425,18 @@ export default function SettingsDialog({ dialog, api, access, setAccess, cfg, se
             </label>
             <p className="text-xs leading-relaxed text-muted">Document text and page images are sent to this provider. Use only a service your company has approved.</p>
           </>
+        )}
+
+        {!isConnect && (
+          <div className="rounded-xl border border-line p-3">
+            <div className="flex items-center gap-2 text-sm font-medium text-slate-700">
+              <Download size={15} className="text-brand" /> Data export
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-muted">Download documents and their extracted fields, filtered by category, type, or individual files.</p>
+            <Button variant="outline" size="sm" className="mt-2" onClick={() => { setExportView(true); setExportNote({ text: "", kind: "success" }); }}>
+              <Download size={13} /> Export data…
+            </Button>
+          </div>
         )}
 
         {!isConnect && (

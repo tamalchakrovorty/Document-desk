@@ -31,6 +31,24 @@
 .scroll-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
 .scroll-thin::-webkit-scrollbar-track { background: transparent; }
 
+.docx-preview-host .docx-wrapper {
+  background: transparent !important;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.docx-preview-host .docx-wrapper > section.docx {
+  margin: 0 !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.06);
+  border-radius: 4px;
+  max-width: 100%;
+}
+.docx-preview-host .docx-wrapper > section.docx table {
+  max-width: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

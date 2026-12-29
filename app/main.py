@@ -4,12 +4,12 @@ import numpy as np
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, UploadFile, HTTPException, Depends, Header, Body, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from . import core, doctypes
 
 DATA = os.getenv("DATA_DIR","data"); os.makedirs(DATA, exist_ok=True)
-ALLOWED = set(doctypes.ALL_EXTENSIONS) | {"pdf","jpg","jpeg","png","tif","tiff","xlsx","xls","csv"}
+ALLOWED = set(doctypes.ALL_EXTENSIONS) | {"pdf","jpg","jpeg","png","tif","tiff","webp","xlsx","xls","csv"}
 MAX_MB = int(os.getenv("MAX_UPLOAD_MB", "200"))
 pool = ThreadPoolExecutor(1)  # one worker keeps duplicate checks consistent
 
@@ -109,7 +109,7 @@ def process(i):
                     q(f"DELETE FROM {table} WHERE {column}=?", stale)
         d = q("SELECT * FROM docs WHERE id=?", i)[0]
         single = len(q("SELECT id FROM docs WHERE path=?", d["path"])) == 1
-        scan = d["path"].rsplit(".",1)[-1] in ("pdf","jpg","jpeg","png","tif","tiff")
+        scan = d["path"].rsplit(".",1)[-1] in ("pdf","jpg","jpeg","png","tif","tiff","webp")
         # poor OCR (including most handwriting): let a vision model read the pages
         imgs = []
         # tables in bank statements are lost in OCR text, so read those from the image too
@@ -409,13 +409,92 @@ def list_models(body: dict = Body(None)):
 def doctype_schema():
     return doctypes.public_schema()
 
+@app.get("/export", dependencies=api)
+def export_data(format: str = "json", category: str = "", document_type: str = "", ids: str = ""):
+    """Export documents (extracted data + errors) as JSON, CSV or Excel, optionally filtered."""
+    fmt = (format or "json").lower()
+    if fmt not in ("json", "csv", "xlsx"):
+        raise HTTPException(422, "Format must be json, csv or xlsx")
+    rows = q("SELECT id,name,status,created,result,errors FROM docs ORDER BY created, id")
+    id_set = {x.strip() for x in ids.split(",") if x.strip()} if ids else None
+    records, flat = [], []
+    for d in rows:
+        res = json.loads(d["result"] or "{}") or {}
+        doc_type = res.get("document_type", "")
+        doc_cat = res.get("category", "") or doctypes.TYPES.get(doc_type, {}).get("category", "")
+        if id_set is not None and d["id"] not in id_set: continue
+        if category and doc_cat != category: continue
+        if document_type and doc_type != document_type: continue
+        errs = json.loads(d["errors"] or "[]")
+        records.append({
+            "name": d["name"], "status": d["status"], "created": d["created"],
+            "category": doc_cat, "document_type": doc_type,
+            "errors": errs, "data": res,
+        })
+        row = {"name": d["name"], "status": d["status"], "category": doc_cat,
+               "document_type": doc_type, "created": d["created"]}
+        for k, v in res.items():
+            if k in ("category", "document_type"): continue
+            row[k] = json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else v
+        row["errors"] = "; ".join(errs)
+        flat.append(row)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    filename = f"document-desk-export-{stamp}"
+    if fmt == "json":
+        body = json.dumps(records, indent=2, ensure_ascii=False).encode("utf-8")
+        media = "application/json"
+    elif fmt == "csv":
+        import csv, io
+        first = ["name", "status", "category", "document_type", "created"]
+        keys = []
+        for row in flat:
+            for k in row:
+                if k not in first and k != "errors" and k not in keys:
+                    keys.append(k)
+        cols = first + keys + ["errors"]
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+        w.writeheader(); w.writerows(flat)
+        body = buf.getvalue().encode("utf-8-sig")
+        media = "text/csv"
+    else:
+        import io, pandas as pd
+        first = ["name", "status", "category", "document_type", "created"]
+        keys = []
+        for row in flat:
+            for k in row:
+                if k not in first and k != "errors" and k not in keys:
+                    keys.append(k)
+        cols = first + keys + ["errors"]
+        buf = io.BytesIO()
+        pd.DataFrame(flat, columns=cols).to_excel(buf, index=False, sheet_name="Documents", engine="openpyxl")
+        body = buf.getvalue()
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return Response(content=body, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}.{fmt}"'})
+
+def _doc_type_meta(result_json):
+    res = json.loads(result_json or "{}") or {}
+    dtype = res.get("document_type") or ""
+    cat = res.get("category") or doctypes.TYPES.get(dtype, {}).get("category", "")
+    return dtype, cat
+
 @app.get("/documents", dependencies=api)
-def search(search: str = "", limit: int = 100, offset: int = 0):
+def search(search: str = "", document_type: str = "", category: str = "", limit: int = 100, offset: int = 0):
     like = f"%{search}%"
-    return q("SELECT id,name,status,created FROM docs WHERE lower(name) LIKE lower(?) OR lower(text) LIKE lower(?) OR lower(result) LIKE lower(?) ORDER BY created DESC, id LIMIT ? OFFSET ?", like, like, like, max(1, min(limit, 5000)), max(0, offset))
+    rows = q("SELECT id,name,status,created,result FROM docs WHERE lower(name) LIKE lower(?) OR lower(text) LIKE lower(?) OR lower(result) LIKE lower(?) ORDER BY created DESC, id", like, like, like)
+    out = []
+    for r in rows:
+        dtype, cat = _doc_type_meta(r["result"])
+        if document_type and dtype != document_type: continue
+        if category and cat != category: continue
+        out.append({"id": r["id"], "name": r["name"], "status": r["status"], "created": r["created"],
+                    "document_type": dtype, "category": cat})
+    start = max(0, offset)
+    return out[start:start + max(1, min(limit, 5000))]
 
 @app.get("/semantic", dependencies=api)
-def semantic(query: str):
+def semantic(query: str, document_type: str = "", category: str = ""):
     try: qv = core.embed(query)
     except Exception: qv = None
     if not qv: raise HTTPException(503, "Semantic search model unavailable")
@@ -424,8 +503,19 @@ def semantic(query: str):
         b = np.array(json.loads(r["v"]))
         sc = float(a@b/(np.linalg.norm(a)*np.linalg.norm(b)+1e-9))
         best[r["doc_id"]] = max(sc, best.get(r["doc_id"], -1))
-    top = sorted(best, key=best.get, reverse=True)[:10]
-    return [{**q("SELECT id,name,status,created FROM docs WHERE id=?", i)[0], "score":round(best[i],3)} for i in top]
+    top = sorted(best, key=best.get, reverse=True)
+    out = []
+    for i in top:
+        rows = q("SELECT id,name,status,created,result FROM docs WHERE id=?", i)
+        if not rows: continue
+        d = rows[0]
+        dtype, cat = _doc_type_meta(d["result"])
+        if document_type and dtype != document_type: continue
+        if category and cat != category: continue
+        out.append({"id": d["id"], "name": d["name"], "status": d["status"], "created": d["created"],
+                    "document_type": dtype, "category": cat, "score": round(best[i], 3)})
+        if len(out) >= 10: break
+    return out
 
 @app.get("/compare", dependencies=api)
 def compare(a: str, b: str):

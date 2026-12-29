@@ -221,7 +221,23 @@ export default function DetailsPanel({ doc, form, setForm, dirty, saving, loadin
           </span>
         )}
       </div>
-      {doc && <StatusBadge status={doc.status} />}
+      {doc && (
+        <div className="flex shrink-0 items-center gap-2">
+          {onReprocess && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={["queued", "processing"].includes(doc.status)}
+              onClick={onReprocess}
+              title="Re-run detection and extraction for this document"
+            >
+              <RefreshCw size={13} /> Reprocess
+            </Button>
+          )}
+          <StatusBadge status={doc.status} />
+        </div>
+      )}
     </div>
   );
 
@@ -297,11 +313,6 @@ export default function DetailsPanel({ doc, form, setForm, dirty, saving, loadin
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
-                    {onReprocess && (
-                      <button type="button" onClick={onReprocess} className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand hover:underline">
-                        <RefreshCw size={12} /> Reprocess
-                      </button>
-                    )}
                     {docs.length > 1 && (
                       <button type="button" onClick={focusCompare} className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand hover:underline">
                         Compare <ArrowRight size={13} />
@@ -389,7 +400,7 @@ export default function DetailsPanel({ doc, form, setForm, dirty, saving, loadin
                   {typeSchema.summary.map((k, i) => {
                     const f = typeSchema.fields[k];
                     if (!f) return null;
-                    const strong = i === typeSchema.summary.length - 1;
+                    const strong = k === "total" || (!typeSchema.summary.includes("total") && i === typeSchema.summary.length - 1);
                     return (
                       <div key={k}>
                         {strong && <div className="pt-1" />}
