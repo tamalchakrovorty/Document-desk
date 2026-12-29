@@ -24,7 +24,7 @@ def read(img, psm):
             lines.setdefault((d["block_num"][n], d["par_num"][n], d["line_num"][n]), []).append(word)
             conf.append(float(d["conf"][n]))
     mean = sum(conf)/len(conf) if conf else 0
-    return mean, "\n".join(" ".join(w) for w in lines.values())
+    return mean, "\n".join(" ".join(w) for w in lines.values()), sum(c for c in conf if c > 60)
 
 def ocr(img):
     g = ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
@@ -42,9 +42,9 @@ def ocr(img):
     if best[0] < 85:  # hard scan: smooth out noise, then try another layout mode
         clean = ImageOps.autocontrast(g.filter(ImageFilter.GaussianBlur(1.5)), cutoff=2)
         soft = ImageOps.autocontrast(raw.filter(ImageFilter.GaussianBlur(1)))  # denoise before upscaling
-        best = max(best, read(soft, 4), read(clean, 4), read(clean.point(lambda p: 255 if p > 150 else 0), 4), read(g, 3), key=lambda r: r[0])
+        best = max(best, read(soft, 4), read(clean, 4), read(clean.point(lambda p: 255 if p > 150 else 0), 4), read(g, 3), key=lambda r: r[2])
     if best[0] < 65:  # orientation detection can miss sparse pages
-        best = max([best] + [read(g.rotate(a, expand=True, fillcolor=255), 4) for a in (90,270,180)], key=lambda r: r[0])
+        best = max([best] + [read(g.rotate(a, expand=True, fillcolor=255), 4) for a in (90,270,180)], key=lambda r: r[2])
     return best[1] if best[0] >= 65 else best[1] + "\n" + LOW
 
 def extract_text(path):
