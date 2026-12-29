@@ -20,4 +20,4 @@ tests/test_app.py::test_llm_response_parsing PASSED                      [ 85%]
 tests/test_app.py::test_multipage_tiff PASSED                            [ 92%]
 tests/test_app.py::test_settings_never_leak_key PASSED                   [100%]
 
-============================== 14 passed in 1.57s ==============================
+============================== 14 passed in 1.55s ==============================

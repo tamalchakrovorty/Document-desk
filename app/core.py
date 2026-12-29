@@ -34,14 +34,13 @@ def ocr(img):
             g = g.rotate(-o["rotate"], expand=True, fillcolor=255)
     except pytesseract.TesseractError:
         pass
-    raw = g
     if g.width < 2000:
         g = g.resize((g.width*2, g.height*2), Image.LANCZOS)
     g = deskew(g)
     best = read(g, 4)
     if best[0] < 85:  # hard scan: smooth out noise, then try another layout mode
         clean = ImageOps.autocontrast(g.filter(ImageFilter.GaussianBlur(1.5)), cutoff=2)
-        soft = ImageOps.autocontrast(raw.filter(ImageFilter.GaussianBlur(1)))  # denoise before upscaling
+        soft = ImageOps.autocontrast(ImageOps.grayscale(img).filter(ImageFilter.GaussianBlur(1)))  # denoise before upscaling
         best = max(best, read(soft, 4), read(clean, 4), read(clean.point(lambda p: 255 if p > 150 else 0), 4), read(g, 3), key=lambda r: r[2])
     if best[0] < 65:  # orientation detection can miss sparse pages
         best = max([best] + [read(g.rotate(a, expand=True, fillcolor=255), 4) for a in (90,270,180)], key=lambda r: r[2])
