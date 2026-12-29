@@ -22,22 +22,6 @@ tests/test_app.py::test_settings_never_leak_key PASSED                   [ 77%]
 tests/test_app.py::test_bangla_receipt PASSED                            [ 83%]
 tests/test_app.py::test_bangla_ocr PASSED                                [ 88%]
 tests/test_app.py::test_discount_receipt_duplicate_and_dates PASSED      [ 94%]
-tests/test_app.py::test_cross_check_columns_and_auto FAILED              [100%]
+tests/test_app.py::test_cross_check_columns_and_auto PASSED              [100%]
 
-=================================== FAILURES ===================================
-______________________ test_cross_check_columns_and_auto _______________________
-
-    def test_cross_check_columns_and_auto():
-        sheet = "Invoice No,Date,Supplier,Tax,Total\nZ9,2026-12-01,Acme Ltd,15,115"
-        r = {"invoice_number":"Z9","invoice_date":"01/12/2026","supplier_name":"Acme Ltd","tax":10,"total":115}
-        assert core.compare(r,None,sheet,"r.csv")["mismatches"] == ["tax"]
-        a = run("z9.csv", b"Invoice No,Z9\nTotal,200")
-        run("reg.csv", sheet.encode())
->       assert c.get(f"/documents/{a['id']}").json()["cross_checks"][0]["status"] == "mismatch"
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       KeyError: 'cross_checks'
-
-tests/test_app.py:129: KeyError
-=========================== short test summary info ============================
-FAILED tests/test_app.py::test_cross_check_columns_and_auto - KeyError: 'cros...
-========================= 1 failed, 17 passed in 2.41s =========================
+============================== 18 passed in 1.94s ==============================

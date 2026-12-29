@@ -110,6 +110,15 @@ def get(i):
     d = r[0]; d.pop("path")
     d["result"] = json.loads(d["result"] or "null"); d["errors"] = json.loads(d["errors"] or "[]")
     d["history"] = q("SELECT event,at FROM history WHERE doc_id=?", i)
+    d["cross_checks"] = []
+    inv = str((d["result"] or {}).get("invoice_number") or "").lower()
+    if inv:  # computed on read, so upload order does not matter
+        for o in q("SELECT id,name,text,result FROM docs WHERE id!=? AND lower(text) LIKE ?", i, f"%{inv}%"):
+            other = json.loads(o["result"] or "null")
+            sheet = o["name"].lower().endswith(("csv","xlsx","xls"))
+            if sheet or core.norm("invoice_number",(other or {}).get("invoice_number")) == inv:
+                out = core.compare(d["result"], other, o["text"], o["name"])
+                if out["status"] != "not_found": d["cross_checks"].append({"name":o["name"],**out})
     return d
 
 app.mount("/assets", StaticFiles(directory="static/assets"), name="assets")

@@ -1,11 +1,11 @@
 import {useState,useEffect,useRef} from "react"; import {Settings,Loader2,Download} from "lucide-react"; import {createRoot} from "react-dom/client"
 import {Button,Input,Card,Badge} from "./ui"; import "./index.css"
-const FIELDS=["invoice_number","invoice_date","supplier_name","customer_name","currency","subtotal","tax","total"], COLS=["description","quantity","unit_price","amount"]
+const FIELDS=["invoice_number","invoice_date","supplier_name","customer_name","currency","subtotal","tax","discount","shipping","total"], COLS=["description","quantity","unit_price","amount"]
 const label=s=>s[0].toUpperCase()+s.slice(1).replaceAll("_"," ")
-const PROVIDERS={"Basic mode (no AI)":"","OpenRouter":"https://openrouter.ai/api/v1","OpenAI":"https://api.openai.com/v1","Claude":"https://api.anthropic.com/v1","Ollama (local)":"http://localhost:11434/v1","Custom":"custom"}
+const PROVIDERS={"Basic mode (no AI)":"","OpenRouter":"https://openrouter.ai/api/v1","OpenAI":"https://api.openai.com/v1","Claude":"https://api.anthropic.com/v1","DeepSeek":"https://api.deepseek.com","Ollama (local)":"http://localhost:11434/v1","Custom":"custom"}
 function SettingsDialog({dialog,api,access,setAccess,cfg,setCfg}){
  const [f,setF]=useState({base_url:"",model:"",api_key:""}),[note,setNote]=useState(""),[busy,setBusy]=useState(false)
- useEffect(()=>{if(cfg)setF({base_url:cfg.base_url,model:cfg.model,api_key:""})},[cfg])
+ useEffect(()=>{if(cfg)setF({base_url:cfg.base_url,model:cfg.model,api_key:"",vision:cfg.vision})},[cfg])
  const preset=Object.keys(PROVIDERS).find(k=>PROVIDERS[k]===f.base_url)||"Custom"
  const save=async test=>{setBusy(true);setNote("");try{setCfg(await api("/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(f)}));if(test){await api("/settings/test",{method:"POST"});setNote("Connection works")}else setNote("Settings saved")}catch(e){setNote(e.message)}setBusy(false)}
  const field=(label,k,extra)=><label className="block text-sm">{label}<Input value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})} {...extra}/></label>
@@ -13,7 +13,7 @@ function SettingsDialog({dialog,api,access,setAccess,cfg,setCfg}){
   <h2 className="text-lg font-semibold">Settings</h2>
   <label className="block text-sm">Access key for this app<Input type="password" value={access} onChange={e=>setAccess(e.target.value)}/></label>
   <label className="block text-sm">AI provider<select className="h-9 w-full rounded-md border border-slate-300 px-2" value={preset} onChange={e=>setF({...f,base_url:PROVIDERS[e.target.value]==="custom"?"https://":PROVIDERS[e.target.value]})}>{Object.keys(PROVIDERS).map(k=><option key={k}>{k}</option>)}</select></label>
-  {f.base_url&&<>{field("API address","base_url")}{field("Model name","model",{placeholder:"Copy it from your provider"})}{field("API key","api_key",{type:"password",placeholder:cfg?.has_key?"Saved. Leave empty to keep it":""})}<p className="text-xs text-slate-500">Document text is sent to this provider. Use only a service your company has approved.</p></>}
+  {f.base_url&&<>{field("API address","base_url")}{field("Model name","model",{placeholder:"Copy it from your provider"})}{field("API key","api_key",{type:"password",placeholder:cfg?.has_key?"Saved. Leave empty to keep it":""})}<label className="flex gap-2 text-sm"><input type="checkbox" checked={!!f.vision} onChange={e=>setF({...f,vision:e.target.checked})}/>Model can read images (use for handwriting and poor scans)</label><p className="text-xs text-slate-500">Document text and page images is sent to this provider. Use only a service your company has approved.</p></>}
   <p role="status" className="min-h-5 break-words text-sm text-brand">{note}</p>
   <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" onClick={()=>dialog.current.close()}>Close</Button>{f.base_url&&<Button variant="outline" disabled={busy} onClick={()=>save(true)}>Save and test</Button>}<Button disabled={busy} onClick={()=>save(false)}>Save</Button></div>
  </div></dialog>
@@ -48,6 +48,7 @@ function App(){
    {!doc?<Card className="grid min-h-64 place-items-center text-slate-500">Select a document to review it.</Card>:<Card className="min-w-0 space-y-4">
     <div className="flex items-center justify-between gap-2"><h2 className="truncate text-lg font-semibold">{doc.name}</h2><Badge status={doc.status}/></div>
     {doc.errors.length>0&&<ul className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{doc.errors.map(e=><li key={e}>{label(e)}</li>)}</ul>}
+    {doc.cross_checks?.map((c,n)=><p key={n} className={"rounded-md p-3 text-sm "+(c.status==="match"?"bg-emerald-50 text-emerald-900":"bg-amber-50 text-amber-900")}>Compared with {c.name}: {label(c.status)}{c.mismatches.length>0&&" ("+c.mismatches.map(label).join(", ")+")"}</p>)}
     <div className="grid gap-4 xl:grid-cols-2">
      <div className="min-w-0">{file&&(file.type.startsWith("image/")&&!file.type.includes("tif")?<img src={file.url} alt={doc.name} className="w-full rounded-md border"/>:file.type==="application/pdf"?<iframe src={file.url} title={doc.name} className="h-96 w-full rounded-md border"/>:<a href={file.url} download={doc.name} className="text-sm underline">Download original</a>)}</div>
      {form?<div className="min-w-0 space-y-3"><label className="block text-sm text-slate-600">Document type<select className="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-slate-900" value={form.document_type||"invoice"} onChange={e=>setForm({...form,document_type:e.target.value})}><option value="invoice">Invoice</option><option value="receipt">Receipt</option></select></label><div className="grid grid-cols-2 gap-3">{FIELDS.map(f=><label key={f} className="text-sm text-slate-600">{f==="invoice_number"&&form.document_type==="receipt"?"Receipt number":label(f)}<Input value={form[f]??""} placeholder="Not found" onChange={e=>setForm({...form,[f]:e.target.value||null})}/></label>)}</div>
