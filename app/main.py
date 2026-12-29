@@ -1,4 +1,5 @@
-import os, json, uuid, sqlite3, secrets
+import os, json, uuid, sqlite3, secrets, time
+import httpx
 import numpy as np
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
@@ -87,7 +88,19 @@ def process(i):
         except Exception:
             log(i, "semantic indexing failed")
     except Exception as e:
-        q("UPDATE docs SET status='failed',errors=? WHERE id=?", json.dumps([str(e)[:200]]), i)
+        err = str(e)[:200]
+        try:
+            if isinstance(e, httpx.HTTPStatusError) and e.response is not None:
+                g = _guide(e.response.status_code, e.response.text)
+                _mark_ai_failure(g)
+                err = (g["message"] + " " + g["instruction"]).strip()[:300]
+            elif isinstance(e, httpx.HTTPError) and os.getenv("LLM_BASE_URL"):
+                g = _network_guide(os.getenv("LLM_BASE_URL",""), e)
+                _mark_ai_failure(g)
+                err = (g["message"] + " " + g["instruction"]).strip()[:300]
+        except Exception:
+            pass
+        q("UPDATE docs SET status='failed',errors=? WHERE id=?", json.dumps([err]), i)
         log(i, "failed")
 
 def auth(x_api_key: str = Header("")):
@@ -141,30 +154,199 @@ def upload(files: list[UploadFile]):
         out.append({"id":i,"name":name})
     return out
 
+HEALTH_KEY = "_ai_health"
+DASHBOARD = "https://tokenharbor.ai/dashboard"
+UNVERIFIED = {
+    "status":"unverified", "message":"Connection hasn't been tested yet",
+    "instruction":"Click “Test & save” to verify your AI provider.",
+    "action_label":"", "action_url":"", "at":None,
+}
+
+def _guide(status, text):
+    """Turn a provider error response into message + actionable instruction (+ optional link)."""
+    try:
+        j = json.loads(text)
+        e = j.get("error") or j.get("detail") or j.get("message")
+        msg = e.get("message") if isinstance(e, dict) else e
+        code = str(e.get("code") or "") if isinstance(e, dict) else ""
+        typ = str(e.get("type") or "") if isinstance(e, dict) else ""
+    except Exception:
+        msg, code, typ = text, "", ""
+    msg = str(msg or "")[:240]
+    low = (msg + " " + code + " " + typ).lower()
+    if status == 401:
+        return {"message":"API key is invalid or expired","instruction":"Update your API key in Settings → Change API key, then test again.","action_label":"","action_url":""}
+    if status == 404:
+        return {"message":"Model not found. Use the exact model ID from the list.","instruction":"Click “Reload models from provider” and pick a valid model ID.","action_label":"","action_url":""}
+    if status == 429:
+        return {"message":"Rate limited by the provider. Try again shortly.","instruction":"Wait a moment, then click “Test & save” again.","action_label":"","action_url":""}
+    if "free-model data sharing" in low or "free_models_disabled" in low:
+        return {"message":msg or "Free-model data sharing isn't enabled for this account.","instruction":"Confirm free-model data sharing in your dashboard, then test again — or switch to a paid model ID.","action_label":"Open TokenHarbor dashboard","action_url":DASHBOARD}
+    if status == 402 or "balance_zero" in low or "no active plan" in low:
+        return {"message":msg or "The provider account has no balance or active plan.","instruction":"Add credit or a Pass, or switch to a free model ID (ending in :free).","action_label":"Open TokenHarbor dashboard","action_url":DASHBOARD}
+    m = msg or (f"Provider error {status}" if status >= 400 else "Provider error")
+    return {"message":m,"instruction":"Check the provider settings and retry the connection test.","action_label":"","action_url":""}
+
+def _network_guide(url, err=""):
+    return {"message":f"Could not reach {url}: {str(err)[:120]}","instruction":"Check the API address and your internet connection, then test again.","action_label":"","action_url":""}
+
+def _get_health(url, model):
+    if not url: return None
+    rows = q("SELECT v FROM settings WHERE k=?", HEALTH_KEY)
+    h = None
+    if rows and rows[0]["v"]:
+        try: h = json.loads(rows[0]["v"])
+        except Exception: h = None
+    if not isinstance(h, dict) or h.get("status") not in ("ok","error"):
+        return dict(UNVERIFIED)
+    # a stored result for a different provider/model no longer applies
+    if h.get("base_url") != url or h.get("model") != model:
+        return dict(UNVERIFIED)
+    out = {"status":h["status"],"message":h.get("message",""),"instruction":h.get("instruction",""),
+           "action_label":h.get("action_label",""),"action_url":h.get("action_url",""),"at":h.get("at")}
+    if out["status"] == "error" and not out["instruction"]:
+        # backfill guidance for errors stored before instructions were recorded
+        g = _guide(0, out["message"])
+        out.update({k: g[k] for k in ("instruction","action_label","action_url")})
+    return out
+
+def _set_health(status, url, model, guide=None, message=""):
+    g = guide or {}
+    q("INSERT INTO settings VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", HEALTH_KEY, json.dumps({
+        "status":status, "message":str(g.get("message", message) or "")[:240],
+        "instruction":str(g.get("instruction","") or "")[:300],
+        "action_label":str(g.get("action_label","") or "")[:80],
+        "action_url":str(g.get("action_url","") or "")[:300],
+        "at":time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "base_url":url, "model":model}))
+
+def _clear_health():
+    q("DELETE FROM settings WHERE k=?", HEALTH_KEY)
+
+def _mark_ai_failure(guide):
+    """Record an AI failure that happened outside the settings dialog (e.g. during extraction)."""
+    url, model, _ = _saved_cfg()
+    if url and model:
+        _set_health("error", url, model, guide)
+
+def _saved_cfg():
+    apply_settings()
+    return os.getenv("LLM_BASE_URL","").strip().rstrip("/"), os.getenv("LLM_MODEL","").strip(), os.getenv("LLM_API_KEY","")
+
+def _matches_saved(url=None, model=None, key=None):
+    s_url, s_model, s_key = _saved_cfg()
+    if not s_url: return False
+    if url is not None and url != s_url: return False
+    if model is not None and model != s_model: return False
+    if key is not None and (key or "") != s_key: return False
+    return True
+
 @app.get("/settings", dependencies=api)
 def read_settings():
     apply_settings()
-    return {"base_url":os.getenv("LLM_BASE_URL",""),"model":os.getenv("LLM_MODEL",""),"has_key":bool(os.getenv("LLM_API_KEY")),"vision":os.getenv("LLM_VISION")=="on"}
+    url = os.getenv("LLM_BASE_URL","").strip().rstrip("/")
+    model = os.getenv("LLM_MODEL","").strip()
+    return {"base_url":url,"model":model,"has_key":bool(os.getenv("LLM_API_KEY")),"vision":os.getenv("LLM_VISION")=="on","health":_get_health(url,model)}
 
 @app.put("/settings", dependencies=api)
 def save_settings(body: dict = Body(...)):
-    apply_settings()
+    old_url, old_model, old_key = _saved_cfg()
     url, model, key = (str(body.get(k) or "").strip() for k in ("base_url","model","api_key"))
+    url = url.rstrip("/")
     if url and (not url.startswith(("http://","https://")) or not model):
         raise HTTPException(422, "Enter a full http(s) URL and a model name")
     # never send a stored key to a different server
-    if not key and url == os.getenv("LLM_BASE_URL",""): key = os.getenv("LLM_API_KEY","")
+    if not key and url == old_url: key = old_key
     for k, v in zip(KEYS, (url, model, key, "on" if body.get("vision") else "")):
         q("INSERT INTO settings VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", k, v)
+    if not url:
+        _clear_health()
+    elif body.get("tested"):
+        _set_health("ok", url, model)
+    elif (url, model, key) != (old_url, old_model, old_key):
+        _set_health("unverified", url, model)
     return read_settings()
 
-@app.post("/settings/test", dependencies=api)
-def test_settings():
+def _candidate(body):
+    """Effective URL/model/key: request body overrides saved settings (empty key reuses the stored key for the same server)."""
     apply_settings()
-    if not os.getenv("LLM_BASE_URL"): raise HTTPException(409, "No AI provider is set")
-    try: core.ask_llm("Invoice No: TEST-1\nTotal: 1")
-    except Exception as e: raise HTTPException(502, f"Connection failed: {str(e)[:160]}")
-    return {"ok":True}
+    b = body or {}
+    url = str(b.get("base_url") or os.getenv("LLM_BASE_URL","")).strip().rstrip("/")
+    model = str(b.get("model") or os.getenv("LLM_MODEL","")).strip()
+    key = str(b.get("api_key") or "").strip()
+    if not key and url == os.getenv("LLM_BASE_URL","").strip().rstrip("/"): key = os.getenv("LLM_API_KEY","")
+    return url, model, key
+
+def _explain(status, text):
+    try:
+        j = json.loads(text)
+        e = j.get("error") or j.get("detail") or j.get("message")
+        msg = e.get("message") if isinstance(e, dict) else e
+    except Exception:
+        msg = text
+    msg = str(msg or "")[:240]
+    if status == 401: return "API key is invalid or expired"
+    if status == 404: return "Model not found. Use the exact model ID from the list."
+    if status == 429: return "Rate limited by the provider. Try again shortly."
+    if msg: return msg  # providers like TokenHarbor explain 402/403 (balance, free-model opt-in) here
+    if status == 403: return "This API key is not allowed to use that model"
+    if status == 402: return "The provider account has no balance or active plan"
+    return f"Provider error {status}"
+
+def _check(resp):
+    if resp.status_code >= 400:
+        raise HTTPException(502, _explain(resp.status_code, resp.text))
+    try: return resp.json()
+    except Exception:
+        raise HTTPException(502, "Provider returned a response that is not JSON")
+
+@app.post("/settings/test", dependencies=api)
+def test_settings(body: dict = Body(None)):
+    url, model, key = _candidate(body)
+    if not url: raise HTTPException(409, "No AI provider is set")
+    if not model: raise HTTPException(422, "Enter a model name")
+    matches = _matches_saved(url, model, key)
+    def fail(guide):
+        if matches: _set_health("error", url, model, guide)
+        raise HTTPException(502, guide["message"])
+    try:
+        r = httpx.post(url+"/chat/completions", timeout=60,
+            headers={"Authorization":"Bearer "+(key or "local")},
+            json={"model":model,"messages":[{"role":"user","content":"Reply with only OK"}]})
+    except httpx.HTTPError as e:
+        fail(_network_guide(url, e))
+    if r.status_code >= 400:
+        fail(_guide(r.status_code, r.text))
+    try: r.json()
+    except Exception:
+        fail({"message":"Provider returned a response that is not JSON","instruction":"Check that the API address points to an OpenAI-compatible endpoint.","action_label":"","action_url":""})
+    if matches: _set_health("ok", url, model)
+    return {"ok":True,"model":model}
+
+@app.post("/settings/models", dependencies=api)
+def list_models(body: dict = Body(None)):
+    url, _, key = _candidate(body)
+    if not url: raise HTTPException(409, "No AI provider is set")
+    saved_model = _saved_cfg()[1]
+    matches = _matches_saved(url, None, key)
+    def fail(guide):
+        if matches: _set_health("error", url, saved_model, guide)
+        raise HTTPException(502, guide["message"])
+    try:
+        r = httpx.get(url+"/models", timeout=30, headers={"Authorization":"Bearer "+(key or "local")})
+    except httpx.HTTPError as e:
+        fail(_network_guide(url, e))
+    if r.status_code >= 400:
+        fail(_guide(r.status_code, r.text))
+    try: j = r.json()
+    except Exception:
+        fail({"message":"Provider returned a response that is not JSON","instruction":"Check that the API address points to an OpenAI-compatible endpoint.","action_label":"","action_url":""})
+    data = j.get("data") if isinstance(j, dict) else j
+    if not isinstance(data, list):
+        fail({"message":"This provider did not return a model list","instruction":"Check that the API address points to an OpenAI-compatible endpoint.","action_label":"","action_url":""})
+    models = sorted({str(m.get("id") if isinstance(m, dict) else m) for m in data if m}, key=lambda m: (not m.endswith(":free"), m))
+    if not models:
+        fail({"message":"This provider returned no models","instruction":"Check the API key and provider account, then reload models.","action_label":"","action_url":""})
+    return {"models":models}
 
 @app.get("/documents", dependencies=api)
 def search(search: str = ""):
