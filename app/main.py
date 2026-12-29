@@ -37,6 +37,15 @@ q("CREATE TABLE IF NOT EXISTS history(doc_id TEXT,event TEXT,at TEXT DEFAULT CUR
 
 q("CREATE TABLE IF NOT EXISTS vectors(doc_id TEXT,v TEXT)")
 
+q("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)")
+KEYS = ("LLM_BASE_URL","LLM_MODEL","LLM_API_KEY")
+
+def apply_settings():
+    """UI settings override environment variables; API and worker both read them."""
+    for r in q("SELECT k,v FROM settings"):
+        if r["v"]: os.environ[r["k"]] = r["v"]
+        else: os.environ.pop(r["k"], None)
+
 def log(i, e): q("INSERT INTO history(doc_id,event) VALUES(?,?)", i, e)
 
 def check(i, result, text=None):
@@ -49,6 +58,7 @@ def check(i, result, text=None):
 
 def process(i):
     try:
+        apply_settings()
         q("UPDATE docs SET status='processing' WHERE id=?", i)
         d = q("SELECT * FROM docs WHERE id=?", i)[0]
         text = d["text"]
@@ -111,6 +121,31 @@ def upload(files: list[UploadFile]):
         log(i,"uploaded"); enqueue(i)
         out.append({"id":i,"name":name})
     return out
+
+@app.get("/settings", dependencies=api)
+def read_settings():
+    apply_settings()
+    return {"base_url":os.getenv("LLM_BASE_URL",""),"model":os.getenv("LLM_MODEL",""),"has_key":bool(os.getenv("LLM_API_KEY"))}
+
+@app.put("/settings", dependencies=api)
+def save_settings(body: dict = Body(...)):
+    apply_settings()
+    url, model, key = (str(body.get(k) or "").strip() for k in ("base_url","model","api_key"))
+    if url and (not url.startswith(("http://","https://")) or not model):
+        raise HTTPException(422, "Enter a full http(s) URL and a model name")
+    # never send a stored key to a different server
+    if not key and url == os.getenv("LLM_BASE_URL",""): key = os.getenv("LLM_API_KEY","")
+    for k, v in zip(KEYS, (url, model, key)):
+        q("INSERT INTO settings VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", k, v)
+    return read_settings()
+
+@app.post("/settings/test", dependencies=api)
+def test_settings():
+    apply_settings()
+    if not os.getenv("LLM_BASE_URL"): raise HTTPException(409, "No AI provider is set")
+    try: core.ask_llm("Invoice No: TEST-1\nTotal: 1")
+    except Exception as e: raise HTTPException(502, f"Connection failed: {str(e)[:160]}")
+    return {"ok":True}
 
 @app.get("/documents", dependencies=api)
 def search(search: str = ""):

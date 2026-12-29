@@ -90,3 +90,14 @@ def test_multipage_tiff(tmp_path):
     pages[0].save(tmp_path/"a.tiff", save_all=True, append_images=pages[1:])
     t = core.extract_text(str(tmp_path/"a.tiff"))
     assert "ALPHA" in t and "BRAVO" in t
+
+def test_settings_never_leak_key():
+    from app.main import q
+    try:
+        c.put("/settings", json={"base_url":"http://a","model":"m","api_key":"secret"})
+        assert "secret" not in c.get("/settings").text
+        assert c.put("/settings", json={"base_url":"http://b","model":"m"}).json()["has_key"] is False
+        assert c.put("/settings", json={"base_url":"ftp://x"}).status_code == 422
+    finally:
+        q("DELETE FROM settings")
+        for k in ("LLM_BASE_URL","LLM_MODEL","LLM_API_KEY"): os.environ.pop(k,None)
