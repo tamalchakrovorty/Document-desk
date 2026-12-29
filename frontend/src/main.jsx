@@ -14,13 +14,15 @@ function App(){
  const save=async()=>{show(await api("/documents/"+doc.id,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(form)}));setMsg("Saved");load()}
  const check=async id=>{const r=await api(`/compare?a=${doc.id}&b=${id}`);setMsg(`Cross-check: ${r.status} ${r.mismatches.join(", ")}`)}
  const item=(n,c,v)=>setForm({...form,line_items:form.line_items.map((r,i)=>i===n?{...r,[c]:v}:r)})
- return <div className="mx-auto max-w-7xl p-4">
-  <header className="mb-4 flex flex-wrap items-center justify-between gap-2"><h1 className="text-2xl font-semibold">Document desk</h1><Input type="password" placeholder="API key" className="max-w-56" onChange={e=>setKey(e.target.value)}/></header>
+ return <div><nav className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-7xl items-center justify-between p-4"><span className="text-xl font-bold text-brand">Care Guide</span><span className="text-sm text-slate-500">Assessment project</span></div></nav>
+  <div className="bg-brand text-white"><div className="mx-auto max-w-7xl px-4 py-8"><h1 className="text-3xl font-bold">Document desk</h1><p className="mt-1">Back-office document processing and verification</p></div></div>
+  <div className="mx-auto max-w-7xl p-4">
+  <header className="mb-4 flex justify-end"><Input type="password" placeholder="API key" className="max-w-56" onChange={e=>setKey(e.target.value)}/></header>
   <div className="mb-4 grid grid-cols-3 gap-3">{[["Documents",docs.length],["Need review",docs.filter(d=>d.status==="needs_review").length],["Failed",docs.filter(d=>d.status==="failed").length]].map(([a,b])=><Card key={a}><p className="text-sm text-slate-500">{a}</p><p className="text-2xl font-semibold tabular-nums">{b}</p></Card>)}</div>
-  <p role="status" className="mb-2 min-h-5 text-sm text-teal-800">{msg}</p>
+  <p role="status" className="mb-2 min-h-5 text-sm text-brand">{msg}</p>
   <main className="grid gap-4 lg:grid-cols-[22rem_1fr]">
    <aside className="space-y-3">
-    <label onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();upload(e.dataTransfer.files)}} className="block cursor-pointer rounded-xl border-2 border-dashed border-slate-300 bg-white p-6 text-center text-sm hover:border-teal-700"><b>Upload documents</b><br/>Drop files or click to choose<input type="file" multiple className="sr-only" onChange={e=>upload(e.target.files)}/></label>
+    <label onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();upload(e.dataTransfer.files)}} className="block cursor-pointer rounded-xl border-2 border-dashed border-slate-300 bg-white p-6 text-center text-sm hover:border-brand"><b>Upload documents</b><br/>Drop files or click to choose<input type="file" multiple className="sr-only" onChange={e=>upload(e.target.files)}/></label>
     <Input placeholder="Search documents" onChange={e=>setS(e.target.value)}/><label className="flex gap-2 text-sm"><input type="checkbox" onChange={e=>setSem(e.target.checked)}/>Search by meaning</label>
     <Card className="max-h-[32rem] overflow-auto p-1">{docs.length?docs.map(d=><button key={d.id} onClick={()=>open(d.id)} className={"flex w-full items-center justify-between gap-2 rounded-md p-3 text-left text-sm hover:bg-slate-100 "+(doc?.id===d.id?"bg-slate-100":"")}><span className="truncate">{d.name}</span><Badge status={d.status}/></button>):<p className="p-3 text-sm text-slate-500">No documents found. Upload one to start.</p>}</Card>
    </aside>
@@ -35,6 +37,6 @@ function App(){
       <select value="" onChange={e=>check(e.target.value)} className="h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-sm"><option value="">Cross-check against…</option>{docs.filter(d=>d.id!==doc.id).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
      :doc.status==="failed"?<div><Button onClick={()=>api(`/documents/${doc.id}/retry`,{method:"POST"}).then(()=>{setDoc(null);load()})}>Retry processing</Button></div>:<p className="text-sm">Processing. Select it again in a moment.</p>}
     </div></Card>}
-  </main></div>
+  </main></div></div>
 }
 createRoot(document.getElementById("root")).render(<App/>)

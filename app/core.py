@@ -28,7 +28,7 @@ def extract_text(path):
         return "\f\n".join(out)
     if ext in ("jpg","jpeg","png","tif","tiff"):
         with Image.open(path) as im:
-            return "\f\n".join(ocr(f.convert("RGB")) for f in ImageSequence.Iterator(im))
+            return "\f\n".join(ocr(ImageOps.exif_transpose(f).convert("RGB")) for f in ImageSequence.Iterator(im))
     if ext in ("csv","xlsx","xls"):
         sheets = {"csv": pd.read_csv(path, dtype=str, header=None)} if ext=="csv" else pd.read_excel(path, sheet_name=None, dtype=str, header=None)
         return "\n".join(f"# {n}\n" + d.fillna("").to_csv(index=False, header=False) for n,d in sheets.items())

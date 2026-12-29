@@ -82,3 +82,11 @@ def test_llm_response_parsing(monkeypatch):
         def json(self): return {"choices":[{"message":{"content":'```json\n{"total": 3}\n```'}}]}
     monkeypatch.setattr(core.httpx,"post",lambda *a,**k:R())
     assert core.extract("Total 3")["total"] == 3
+
+def test_multipage_tiff(tmp_path):
+    pages = []
+    for word in ("ALPHA","BRAVO"):
+        im = Image.new("RGB",(800,200),"white"); ImageDraw.Draw(im).text((30,60),word,fill="black",font=ImageFont.load_default(size=60)); pages.append(im)
+    pages[0].save(tmp_path/"a.tiff", save_all=True, append_images=pages[1:])
+    t = core.extract_text(str(tmp_path/"a.tiff"))
+    assert "ALPHA" in t and "BRAVO" in t

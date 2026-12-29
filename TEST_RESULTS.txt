@@ -1,0 +1,22 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /usr/bin/python
+cachedir: .pytest_cache
+rootdir: /home/claude/docintel
+plugins: platformdirs-4.13.0, anyio-4.16.0, huggingface_hub-2.8.0
+collecting ... collected 13 items
+
+tests/test_app.py::test_pdf_then_duplicate PASSED                        [  7%]
+tests/test_app.py::test_corrupt_and_retry PASSED                         [ 15%]
+tests/test_app.py::test_spreadsheets PASSED                              [ 23%]
+tests/test_app.py::test_ocr PASSED                                       [ 30%]
+tests/test_app.py::test_validation PASSED                                [ 38%]
+tests/test_app.py::test_reject_type PASSED                               [ 46%]
+tests/test_app.py::test_ai_extraction_merges_and_flags PASSED            [ 53%]
+tests/test_app.py::test_cross_verification PASSED                        [ 61%]
+tests/test_app.py::test_multi_invoice_pdf PASSED                         [ 69%]
+tests/test_app.py::test_api_correction_and_errors PASSED                 [ 76%]
+tests/test_app.py::test_line_math PASSED                                 [ 84%]
+tests/test_app.py::test_llm_response_parsing PASSED                      [ 92%]
+tests/test_app.py::test_multipage_tiff PASSED                            [100%]
+
+============================== 13 passed in 1.87s ==============================
