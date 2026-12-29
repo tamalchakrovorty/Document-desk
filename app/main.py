@@ -38,7 +38,7 @@ q("CREATE TABLE IF NOT EXISTS history(doc_id TEXT,event TEXT,at TEXT DEFAULT CUR
 q("CREATE TABLE IF NOT EXISTS vectors(doc_id TEXT,v TEXT)")
 
 q("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)")
-KEYS = ("LLM_BASE_URL","LLM_MODEL","LLM_API_KEY")
+KEYS = ("LLM_BASE_URL","LLM_MODEL","LLM_API_KEY","LLM_VISION")
 
 def apply_settings():
     """UI settings override environment variables; API and worker both read them."""
@@ -48,11 +48,12 @@ def apply_settings():
 
 def log(i, e): q("INSERT INTO history(doc_id,event) VALUES(?,?)", i, e)
 
-def check(i, result, text=None):
+def check(i, result, text=None, notes=()):
     others = [json.loads(r["result"]) for r in q("SELECT result FROM docs WHERE id!=? AND result IS NOT NULL", i)]
     errors = core.validate(result, others)
     if text and os.getenv("LLM_BASE_URL"): errors += core.ungrounded(result, text)
     if text and core.LOW in text: errors.append("Scan quality is low, check the values against the original")
+    errors += list(notes)
     status = "needs_review" if errors else "completed"
     q("UPDATE docs SET status=?,result=?,errors=? WHERE id=?", status, json.dumps(result), json.dumps(errors), i)
     log(i, status)
@@ -70,7 +71,15 @@ def process(i):
                 child = uuid.uuid4().hex
                 q("INSERT INTO docs(id,name,path,status,text) VALUES(?,?,?,'queued',?)", child, f"{d['name']} #{n}", d["path"], part)
                 log(child, "split from "+i); enqueue(child)
-        check(i, core.extract(text), text)
+        d = q("SELECT * FROM docs WHERE id=?", i)[0]
+        single = len(q("SELECT id FROM docs WHERE path=?", d["path"])) == 1
+        scan = d["path"].rsplit(".",1)[-1] in ("pdf","jpg","jpeg","png","tif","tiff")
+        # poor OCR (including most handwriting): let a vision model read the pages
+        if core.LOW in text and scan and single and os.getenv("LLM_BASE_URL") and os.getenv("LLM_VISION") == "on":
+            result = core.merge([core.ask_llm("", core.page_images(d["path"]))])
+            check(i, result, None, ["Read from the image by AI, verify against the original"])
+        else:
+            check(i, core.extract(text), text)
         try:
             vecs = core.embed(text)
             q("DELETE FROM vectors WHERE doc_id=?", i)
@@ -126,7 +135,7 @@ def upload(files: list[UploadFile]):
 @app.get("/settings", dependencies=api)
 def read_settings():
     apply_settings()
-    return {"base_url":os.getenv("LLM_BASE_URL",""),"model":os.getenv("LLM_MODEL",""),"has_key":bool(os.getenv("LLM_API_KEY"))}
+    return {"base_url":os.getenv("LLM_BASE_URL",""),"model":os.getenv("LLM_MODEL",""),"has_key":bool(os.getenv("LLM_API_KEY")),"vision":os.getenv("LLM_VISION")=="on"}
 
 @app.put("/settings", dependencies=api)
 def save_settings(body: dict = Body(...)):
@@ -136,7 +145,7 @@ def save_settings(body: dict = Body(...)):
         raise HTTPException(422, "Enter a full http(s) URL and a model name")
     # never send a stored key to a different server
     if not key and url == os.getenv("LLM_BASE_URL",""): key = os.getenv("LLM_API_KEY","")
-    for k, v in zip(KEYS, (url, model, key)):
+    for k, v in zip(KEYS, (url, model, key, "on" if body.get("vision") else "")):
         q("INSERT INTO settings VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", k, v)
     return read_settings()
 

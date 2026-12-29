@@ -114,3 +114,16 @@ def test_bangla_ocr(tmp_path):
     im.save(tmp_path/"b.png")
     t = core.extract_text(str(tmp_path/"b.png"))
     assert "500" in t and "মোট" in t
+
+def test_discount_receipt_duplicate_and_dates():
+    r = {"document_type":"receipt","supplier_name":"S","invoice_date":"01/12/2026","total":105,"subtotal":100,"tax":10,"discount":10,"shipping":5,"currency":"BDT"}
+    assert core.validate(r) == []
+    assert "Duplicate invoice" in core.validate(r, [{**r,"invoice_date":"2026-12-01"}])
+
+def test_cross_check_columns_and_auto():
+    sheet = "Invoice No,Date,Supplier,Tax,Total\nZ9,2026-12-01,Acme Ltd,15,115"
+    r = {"invoice_number":"Z9","invoice_date":"01/12/2026","supplier_name":"Acme Ltd","tax":10,"total":115}
+    assert core.compare(r,None,sheet,"r.csv")["mismatches"] == ["tax"]
+    a = run("z9.csv", b"Invoice No,Z9\nTotal,200")
+    run("reg.csv", sheet.encode())
+    assert c.get(f"/documents/{a['id']}").json()["cross_checks"][0]["status"] == "mismatch"

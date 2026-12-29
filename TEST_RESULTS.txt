@@ -3,23 +3,41 @@ platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /usr/bin/python
 cachedir: .pytest_cache
 rootdir: /home/claude/docintel
 plugins: platformdirs-4.13.0, anyio-4.16.0, huggingface_hub-2.8.0
-collecting ... collected 16 items
+collecting ... collected 18 items
 
-tests/test_app.py::test_pdf_then_duplicate PASSED                        [  6%]
-tests/test_app.py::test_corrupt_and_retry PASSED                         [ 12%]
-tests/test_app.py::test_spreadsheets PASSED                              [ 18%]
-tests/test_app.py::test_ocr PASSED                                       [ 25%]
-tests/test_app.py::test_validation PASSED                                [ 31%]
-tests/test_app.py::test_reject_type PASSED                               [ 37%]
-tests/test_app.py::test_ai_extraction_merges_and_flags PASSED            [ 43%]
-tests/test_app.py::test_cross_verification PASSED                        [ 50%]
-tests/test_app.py::test_multi_invoice_pdf PASSED                         [ 56%]
-tests/test_app.py::test_api_correction_and_errors PASSED                 [ 62%]
-tests/test_app.py::test_line_math PASSED                                 [ 68%]
-tests/test_app.py::test_llm_response_parsing PASSED                      [ 75%]
-tests/test_app.py::test_multipage_tiff PASSED                            [ 81%]
-tests/test_app.py::test_settings_never_leak_key PASSED                   [ 87%]
-tests/test_app.py::test_bangla_receipt PASSED                            [ 93%]
-tests/test_app.py::test_bangla_ocr PASSED                                [100%]
+tests/test_app.py::test_pdf_then_duplicate PASSED                        [  5%]
+tests/test_app.py::test_corrupt_and_retry PASSED                         [ 11%]
+tests/test_app.py::test_spreadsheets PASSED                              [ 16%]
+tests/test_app.py::test_ocr PASSED                                       [ 22%]
+tests/test_app.py::test_validation PASSED                                [ 27%]
+tests/test_app.py::test_reject_type PASSED                               [ 33%]
+tests/test_app.py::test_ai_extraction_merges_and_flags PASSED            [ 38%]
+tests/test_app.py::test_cross_verification PASSED                        [ 44%]
+tests/test_app.py::test_multi_invoice_pdf PASSED                         [ 50%]
+tests/test_app.py::test_api_correction_and_errors PASSED                 [ 55%]
+tests/test_app.py::test_line_math PASSED                                 [ 61%]
+tests/test_app.py::test_llm_response_parsing PASSED                      [ 66%]
+tests/test_app.py::test_multipage_tiff PASSED                            [ 72%]
+tests/test_app.py::test_settings_never_leak_key PASSED                   [ 77%]
+tests/test_app.py::test_bangla_receipt PASSED                            [ 83%]
+tests/test_app.py::test_bangla_ocr PASSED                                [ 88%]
+tests/test_app.py::test_discount_receipt_duplicate_and_dates PASSED      [ 94%]
+tests/test_app.py::test_cross_check_columns_and_auto FAILED              [100%]
 
-============================== 16 passed in 2.10s ==============================
+=================================== FAILURES ===================================
+______________________ test_cross_check_columns_and_auto _______________________
+
+    def test_cross_check_columns_and_auto():
+        sheet = "Invoice No,Date,Supplier,Tax,Total\nZ9,2026-12-01,Acme Ltd,15,115"
+        r = {"invoice_number":"Z9","invoice_date":"01/12/2026","supplier_name":"Acme Ltd","tax":10,"total":115}
+        assert core.compare(r,None,sheet,"r.csv")["mismatches"] == ["tax"]
+        a = run("z9.csv", b"Invoice No,Z9\nTotal,200")
+        run("reg.csv", sheet.encode())
+>       assert c.get(f"/documents/{a['id']}").json()["cross_checks"][0]["status"] == "mismatch"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'cross_checks'
+
+tests/test_app.py:129: KeyError
+=========================== short test summary info ============================
+FAILED tests/test_app.py::test_cross_check_columns_and_auto - KeyError: 'cros...
+========================= 1 failed, 17 passed in 2.41s =========================
